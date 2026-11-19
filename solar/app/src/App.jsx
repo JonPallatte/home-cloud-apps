@@ -2925,6 +2925,11 @@ export default function PowerDashboard() {
                 <text x="230" y="34" textAnchor="middle" fill={C.amber} fontSize="14" fontFamily="JetBrains Mono, monospace" fontWeight="700">
                   {useLiveHa && livePvTotal !== null ? `${Math.round(livePvTotal)} W` : `${todaySolarDisplay} kWh`}
                 </text>
+                {useLiveHa && (liveData.pv1Voltage != null || liveData.pv2Voltage != null) && (
+                  <text x="230" y="60" textAnchor="middle" fill={C.textFaint} fontSize="9" fontFamily="JetBrains Mono, monospace">
+                    {liveData.pv1Voltage != null ? `${round1(liveData.pv1Voltage)}V` : '-'} / {liveData.pv2Voltage != null ? `${round1(liveData.pv2Voltage)}V` : '-'}
+                  </text>
+                )}
               </>
             )}
 
