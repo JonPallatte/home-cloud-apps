@@ -3729,6 +3729,21 @@ export default function PowerDashboard() {
         </>)}
 
         {activeTab === 'loads' && (<>
+        <div className="card fade-card" style={{ animationDelay: '0.49s', padding: 20, border: `1px solid ${C.coral}` }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <AlertTriangle size={16} color={C.coral} />
+            <div style={{ fontSize: 13, fontWeight: 700, color: C.coral }}>EPS overload protection</div>
+          </div>
+          <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5 }}>
+            Checked every 3 seconds: the moment the inverter reports warning W028 (EPS overload), every appliance below marked
+            "Turn off automatically on EPS overload" gets switched off immediately, and you're notified of exactly what was
+            shed. "Always on" always wins over this - an appliance marked always-on is never shed, even if also checked here.
+            Nothing is automatically turned back on once the warning clears, on purpose: restoring everything the instant it
+            clears risks immediately re-tripping the same overload. Turn things back on yourself once you're confident it's
+            safe to. Set which appliances this applies to in the "Link to a real Home Assistant device" section below each one.
+          </div>
+        </div>
+
         <div className="card fade-card" style={{ animationDelay: '0.5s', padding: '8px 20px' }}>
           {Object.entries(appliances).map(([key, app], i) => {
             const Icon = ICONS[app.icon] || Plus;
@@ -3817,10 +3832,21 @@ export default function PowerDashboard() {
                         </button>
                       )}
                     </div>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.textSecondary }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.textSecondary, marginBottom: 6 }}>
                       <input type="checkbox" checked={!!app.alwaysOn} onChange={(e) => updateApplianceHaLink(key, 'alwaysOn', e.target.checked)} />
                       Always on - exclude from any auto-off automation
                     </label>
+                    {app.switchEntity && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.textSecondary }}>
+                        <input
+                          type="checkbox"
+                          checked={!!app.shedOnEpsOverload}
+                          disabled={!!app.alwaysOn}
+                          onChange={(e) => updateApplianceHaLink(key, 'shedOnEpsOverload', e.target.checked)}
+                        />
+                        Turn off automatically on EPS overload (W028){app.alwaysOn ? ' - disabled, "Always on" takes priority' : ''}
+                      </label>
+                    )}
                   </div>
                 )}
               </div>

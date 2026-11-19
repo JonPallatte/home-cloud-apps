@@ -1682,6 +1682,56 @@ async function checkFaultWarningNotifications() {
   saveAutomationState(automationState);
 }
 
+// EPS overload safety shutoff - the one automation in this file that isn't a configurable "rule"
+// in the generic list, since it's meant to be hard to accidentally disable alongside something
+// experimental. Edge-triggered on the warning code becoming 28 specifically (verified as "EPS
+// overload" for the SNA line - see fault-codes.js), sheds every appliance marked for it, and
+// deliberately does NOT auto-restore anything when the warning clears: blindly turning
+// everything back on the instant it clears risks immediately re-tripping the same overload.
+// Re-enabling is a deliberate, manual choice instead.
+async function checkEpsOverloadProtection() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const warningRaw = await fetchEntityState(token, haLive.haConfig.warningCode);
+  const warningNum = parseCodeValue(warningRaw);
+  if (warningNum == null) return; // not a plain decodable number right now - nothing to act on
+
+  const automationState = loadAutomationState();
+  const lastNum = automationState['epsOverloadProtection'] ? automationState['epsOverloadProtection'].lastNum : 0;
+
+  if (warningNum === 28 && lastNum !== 28) {
+    let appliances;
+    try {
+      appliances = JSON.parse(store['appliance-estimates'] || '{}');
+    } catch (e) {
+      appliances = {};
+    }
+    const shedLabels = [];
+    for (const [key, app] of Object.entries(appliances)) {
+      if (app.shedOnEpsOverload && !app.alwaysOn && app.switchEntity) {
+        const domain = app.switchEntity.split('.')[0];
+        await callHaService(token, domain, 'turn_off', [app.switchEntity]);
+        shedLabels.push(app.label || key);
+      }
+    }
+    const message = shedLabels.length > 0
+      ? `EPS overload (W028) detected - turned off: ${shedLabels.join(', ')}.`
+      : 'EPS overload (W028) detected - no appliances are currently configured to shed automatically.';
+    await sendAutomationNotification(token, store, message);
+  }
+  automationState['epsOverloadProtection'] = { lastNum: warningNum };
+  saveAutomationState(automationState);
+}
+
 async function checkVoltageThreshold() {
   const token = process.env.SUPERVISOR_TOKEN;
   if (!token) return;
@@ -1725,6 +1775,10 @@ setInterval(() => {
 }, 60 * 1000);
 setInterval(() => {
   runLightWarningFlashes().catch((e) => console.error('Light warning flash error:', e.message));
+  // On the fast loop rather than the 60s one above - a genuine overload-protection reaction
+  // should be quicker than that, even though the inverter's own hardware protection is still the
+  // real safety mechanism here; this is a faster, secondary response to relieve the load sooner.
+  checkEpsOverloadProtection().catch((e) => console.error('EPS overload protection error:', e.message));
 }, 3 * 1000);
 
 // --- Full data export/import ---
