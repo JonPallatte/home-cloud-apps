@@ -686,6 +686,114 @@ setInterval(() => {
 }, 15 * 60 * 1000);
 setTimeout(() => sampleDailyUsage().catch((e) => console.error('Daily usage sample error:', e.message)), 18000);
 
+// --- Clipping tracking ---
+// When an MPPT hits its current/power ceiling, the controller pulls operating voltage down
+// away from the panel's true maximum-power-point voltage to hold power within what it can
+// accept - a voltage sag alongside sustained near-ceiling wattage is the actual signature of
+// clipping, not just high wattage alone. This tracks both sides of that per string, per day,
+// same day-rollover shape as the other trackers above.
+const CLIPPING_TRACKER_FILE = '/data/clipping-tracker.json';
+const CLIPPING_HISTORY_FILE = '/data/clipping-history.json';
+const CLIPPING_THRESHOLD = 0.95; // matches the frontend's live indicator - same definition of "clipping"
+
+function loadClippingTracker() {
+  try {
+    return JSON.parse(fs.readFileSync(CLIPPING_TRACKER_FILE, 'utf8'));
+  } catch (e) {
+    return { date: null, lastSampleTime: null, pv1: { minutes: 0, lowestVoltage: null, peakWatts: 0 }, pv2: { minutes: 0, lowestVoltage: null, peakWatts: 0 } };
+  }
+}
+function saveClippingTracker(data) {
+  fs.mkdirSync(path.dirname(CLIPPING_TRACKER_FILE), { recursive: true });
+  fs.writeFileSync(CLIPPING_TRACKER_FILE, JSON.stringify(data));
+}
+function loadClippingHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(CLIPPING_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+function saveClippingHistory(data) {
+  fs.mkdirSync(path.dirname(CLIPPING_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(CLIPPING_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/clipping-history', (req, res) => {
+  const tracker = loadClippingTracker();
+  res.json({ history: loadClippingHistory(), today: tracker.date ? tracker : null });
+});
+
+const MAX_CLIPPING_SAMPLE_GAP_HOURS = 0.5;
+
+async function sampleClipping() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive, settings;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+    settings = JSON.parse(store['system-settings'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const mpptLimitWatts = settings.mpptLimitWatts || 3200;
+
+  const pv1Power = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2Power = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pv1Voltage = await fetchEntityState(token, haLive.haConfig.pv1Voltage);
+  const pv2Voltage = await fetchEntityState(token, haLive.haConfig.pv2Voltage);
+
+  const tz = await getHaTimezone(token);
+  const now = new Date();
+  const today = localDateString(tz, now);
+
+  const tracker = loadClippingTracker();
+
+  if (tracker.date !== today) {
+    if (tracker.date && tracker.lastSampleTime) {
+      const history = loadClippingHistory();
+      history[tracker.date] = {
+        pv1: { minutes: Math.round(tracker.pv1.minutes), lowestVoltage: tracker.pv1.lowestVoltage, peakWatts: Math.round(tracker.pv1.peakWatts) },
+        pv2: { minutes: Math.round(tracker.pv2.minutes), lowestVoltage: tracker.pv2.lowestVoltage, peakWatts: Math.round(tracker.pv2.peakWatts) },
+      };
+      saveClippingHistory(history);
+    }
+    saveClippingTracker({
+      date: today, lastSampleTime: now.toISOString(),
+      pv1: { minutes: 0, lowestVoltage: null, peakWatts: 0 },
+      pv2: { minutes: 0, lowestVoltage: null, peakWatts: 0 },
+    });
+    return;
+  }
+
+  const minutesElapsed = tracker.lastSampleTime ? (now - new Date(tracker.lastSampleTime)) / 60000 : 0;
+  const validGap = minutesElapsed > 0 && minutesElapsed <= MAX_CLIPPING_SAMPLE_GAP_HOURS * 60;
+
+  function updateSide(side, watts, volts) {
+    const isClipping = validGap && watts != null && watts >= mpptLimitWatts * CLIPPING_THRESHOLD;
+    const minutes = isClipping ? side.minutes + minutesElapsed : side.minutes;
+    const peakWatts = watts != null ? Math.max(side.peakWatts, watts) : side.peakWatts;
+    // Only the lowest voltage seen *while clipping* is meaningful here - a low voltage reading
+    // while the string isn't even near its power ceiling (e.g. at dawn) isn't clipping sag.
+    const lowestVoltage = isClipping && volts != null ? (side.lowestVoltage == null ? volts : Math.min(side.lowestVoltage, volts)) : side.lowestVoltage;
+    return { minutes, lowestVoltage, peakWatts };
+  }
+
+  saveClippingTracker({
+    date: today,
+    lastSampleTime: now.toISOString(),
+    pv1: updateSide(tracker.pv1, pv1Power, pv1Voltage),
+    pv2: updateSide(tracker.pv2, pv2Power, pv2Voltage),
+  });
+}
+
+setInterval(() => {
+  sampleClipping().catch((e) => console.error('Clipping sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleClipping().catch((e) => console.error('Clipping sample error:', e.message)), 19000);
+
 // --- Hourly usage pattern (piggybacks on the same 15-min cycle above - no reason for a
 // separate poll timer just for this) ---
 // Builds the same "typical load by hour of day" picture the old daily-XLS-import usage
@@ -1343,6 +1451,8 @@ const ALL_DATA_FILES = [
   '/data/battery-temp-history.json',
   '/data/daily-usage-tracker.json',
   '/data/daily-usage-history.json',
+  '/data/clipping-tracker.json',
+  '/data/clipping-history.json',
   '/data/hourly-usage.json',
   '/data/automation-state.json',
   '/data/appliance-daily-energy.json',

@@ -874,6 +874,7 @@ export default function PowerDashboard() {
   const [solarNotifyThresholdWatts, setSolarNotifyThresholdWatts] = useState('');
   const [batteryTempHistory, setBatteryTempHistory] = useState({});
   const [dailyUsage, setDailyUsage] = useState({ history: {}, today: null });
+  const [clippingData, setClippingData] = useState({ history: {}, today: null });
   const [todayTempPeak, setTodayTempPeak] = useState(null);
   const [backupStatus, setBackupStatus] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
@@ -1230,6 +1231,25 @@ export default function PowerDashboard() {
     }
     fetchDailyUsage();
     const interval = setInterval(fetchDailyUsage, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Clipping history - same cadence and reasoning as the daily usage fetch above.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchClippingData() {
+      try {
+        const res = await fetch('api/clipping-history');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) setClippingData({ history: data.history || {}, today: data.today || null });
+      } catch (e) {}
+    }
+    fetchClippingData();
+    const interval = setInterval(fetchClippingData, 10 * 60 * 1000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -2196,9 +2216,9 @@ export default function PowerDashboard() {
   return (
     <div
       ref={pullContainerRef}
+      className="app-root"
       style={{
         background: C.bg,
-        minHeight: '100vh',
         padding: 'clamp(16px, 4vw, 40px)',
         fontFamily: "'Manrope', sans-serif",
         color: C.textPrimary,
@@ -2248,7 +2268,12 @@ export default function PowerDashboard() {
         @import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
         * { box-sizing: border-box; }
         @keyframes spin { to { transform: rotate(360deg); } }
-        html, body { overscroll-behavior-y: contain; background: ${C.bg}; }
+        html, body { overscroll-behavior-y: contain; background: ${C.bg}; height: 100%; }
+        /* 100vh on iOS Safari sizes to the viewport with the address bar hidden, but the bar
+           shows/hides as you scroll, so a plain 100vh page visibly resizes/jumps every time it
+           does. 100dvh tracks the real, current viewport instead - the vh line stays first as a
+           fallback for anything that doesn't understand dvh yet. */
+        .app-root { min-height: 100vh; min-height: 100dvh; }
         @keyframes flowdash { to { stroke-dashoffset: -16; } }
         @keyframes pulseGlow { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.6; transform: scale(1.08); } }
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -2988,6 +3013,55 @@ export default function PowerDashboard() {
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="loadKwh" name="Used (kWh)" fill={C.teal} radius={[4, 4, 0, 0]} />
                 <Bar dataKey="wastedKwh" name="Wasted (kWh)" fill={C.coral} radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {clippingData.today && (clippingData.today.pv1.minutes > 0 || clippingData.today.pv2.minutes > 0) && (
+          <div className="card fade-card" style={{ animationDelay: '0.33s' }}>
+            <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 10 }}>Clipping today</div>
+            <div style={{ display: 'flex', gap: 16 }}>
+              {['pv1', 'pv2'].map((side) => (
+                <div key={side} style={{ flex: 1 }}>
+                  <div style={{ fontSize: 11, color: C.textFaint, textTransform: 'uppercase' }}>{side}</div>
+                  <div style={{ fontSize: 22, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, color: clippingData.today[side].minutes > 0 ? C.coral : C.textPrimary }}>
+                    {clippingData.today[side].minutes} min
+                  </div>
+                  {clippingData.today[side].lowestVoltage != null && (
+                    <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>
+                      Voltage sagged to {round1(clippingData.today[side].lowestVoltage)}V (peak {clippingData.today[side].peakWatts}W)
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {Object.keys(clippingData.history).length > 0 && (
+          <div className="card fade-card" style={{ animationDelay: '0.35s' }}>
+            <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Previous days: clipping minutes</div>
+            <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
+              Minutes each string spent at or above {Math.round(CLIPPING_THRESHOLD * 100)}% of the per-string MPPT limit - the
+              inverter capping what it can take, not a fault. Pairs with the voltage sag shown for today above: a dip in voltage
+              during a clipping period is the panels being held back from their true output, not a sensor issue.
+            </div>
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={Object.entries(clippingData.history).sort(([a], [b]) => a.localeCompare(b)).map(([date, d]) => ({
+                date: date.slice(5),
+                pv1: d.pv1.minutes,
+                pv2: d.pv2.minutes,
+              }))}>
+                <XAxis dataKey="date" tick={{ fontSize: 10, fill: C.textFaint }} />
+                <YAxis tick={{ fontSize: 10, fill: C.textFaint }} unit="m" width={40} />
+                <Tooltip
+                  contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }}
+                  labelStyle={{ color: C.textPrimary }}
+                />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="pv1" name="PV1 (min)" fill={C.amber} radius={[4, 4, 0, 0]} />
+                <Bar dataKey="pv2" name="PV2 (min)" fill={C.coral} radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
