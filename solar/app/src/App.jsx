@@ -182,6 +182,15 @@ const PV_LIMIT_MAX_AMPS = 13;
 const PV_LIMIT_MAX_VOC = 480;
 const PV_LIMIT_MPPT_MIN = 100;
 const PV_LIMIT_MPPT_MAX = 385;
+// A bit of headroom past the 480V VOC ceiling itself, purely so the zoned bar below has
+// somewhere to show "how far over" rather than a reading pinning instantly to the far edge.
+const PV_VOLTAGE_SCALE_MAX = 500;
+const PV_VOLTAGE_ZONES = [
+  { from: 0, to: PV_LIMIT_MPPT_MIN, color: 'amber' },
+  { from: PV_LIMIT_MPPT_MIN, to: PV_LIMIT_MPPT_MAX, color: 'green' },
+  { from: PV_LIMIT_MPPT_MAX, to: PV_LIMIT_MAX_VOC, color: 'amber' },
+  { from: PV_LIMIT_MAX_VOC, to: PV_VOLTAGE_SCALE_MAX, color: 'red' },
+];
 
 function pvMaxBand(value, max) {
   if (value == null) return null;
@@ -919,6 +928,7 @@ export default function PowerDashboard() {
   const [newDirectPassword, setNewDirectPassword] = useState('');
   const [confirmDirectPassword, setConfirmDirectPassword] = useState('');
   const [directPasswordError, setDirectPasswordError] = useState('');
+  const [showDirectUrl, setShowDirectUrl] = useState(false);
   const [efficiencyUpliftPct, setEfficiencyUpliftPct] = useState('0');
   const [monthlyPvByString, setMonthlyPvByString] = useState([]);
   const [capturedPvLog, setCapturedPvLog] = useState({});
@@ -3186,11 +3196,34 @@ export default function PowerDashboard() {
                         </div>
                       </div>
                     ))}
-                    {s.voltage != null && (
-                      <div style={{ fontSize: 11, color: voltsBand ? colorFor[voltsBand.color] : C.textFaint, marginTop: 4 }}>
-                        Voltage: {round1(s.voltage)}V {voltsBand && voltsBand.overSpec ? '- above 480V open-circuit ceiling' : voltsBand && voltsBand.outOfMpptRange ? '- outside the 100-385V MPPT range' : '- within MPPT range'}
-                      </div>
-                    )}
+                    {s.voltage != null && (() => {
+                      const markerPct = Math.max(0, Math.min(s.voltage, PV_VOLTAGE_SCALE_MAX)) / PV_VOLTAGE_SCALE_MAX * 100;
+                      return (
+                        <div style={{ marginTop: 4 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: C.textFaint, marginBottom: 3 }}>
+                            <span>Voltage</span>
+                            <span style={{ fontFamily: "'JetBrains Mono', monospace", color: voltsBand ? colorFor[voltsBand.color] : C.textFaint }}>
+                              {round1(s.voltage)}V
+                            </span>
+                          </div>
+                          <div style={{ position: 'relative', height: 6, borderRadius: 3, overflow: 'hidden', display: 'flex' }}>
+                            {PV_VOLTAGE_ZONES.map((z, i) => (
+                              <div key={i} style={{ width: `${(z.to - z.from) / PV_VOLTAGE_SCALE_MAX * 100}%`, background: colorFor[z.color], opacity: 0.35 }} />
+                            ))}
+                            <div style={{ position: 'absolute', left: `${markerPct}%`, top: -2, bottom: -2, width: 2, background: voltsBand ? colorFor[voltsBand.color] : C.textPrimary, transform: 'translateX(-1px)' }} />
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: C.textFaint, marginTop: 2 }}>
+                            <span>0V</span>
+                            <span>100V</span>
+                            <span>385V</span>
+                            <span>480V</span>
+                          </div>
+                          <div style={{ fontSize: 11, color: voltsBand ? colorFor[voltsBand.color] : C.textFaint, marginTop: 2 }}>
+                            {voltsBand && voltsBand.overSpec ? 'Above the 480V open-circuit ceiling - unsafe' : voltsBand && voltsBand.outOfMpptRange ? 'Outside the 100-385V MPPT range - safe, but not optimal' : 'Within the 100-385V MPPT range - safe'}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -3265,11 +3298,11 @@ export default function PowerDashboard() {
                 <div key={side} style={{ flex: 1 }}>
                   <div style={{ fontSize: 11, color: C.textFaint, textTransform: 'uppercase' }}>{side}</div>
                   <div style={{ fontSize: 22, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, color: clippingData.today[side].minutes > 0 ? C.coral : C.textPrimary }}>
-                    {clippingData.today[side].minutes} min
+                    {Math.round(clippingData.today[side].minutes)} min
                   </div>
                   {clippingData.today[side].lowestVoltage != null && (
                     <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>
-                      Voltage sagged to {round1(clippingData.today[side].lowestVoltage)}V (peak {clippingData.today[side].peakWatts}W)
+                      Voltage sagged to {round1(clippingData.today[side].lowestVoltage)}V (peak {Math.round(clippingData.today[side].peakWatts)}W)
                     </div>
                   )}
                 </div>
@@ -4306,6 +4339,37 @@ export default function PowerDashboard() {
               <div style={{ fontSize: 12, color: directAccessPasswordSet ? C.teal : C.textFaint, marginBottom: 12 }}>
                 {directAccessPasswordSet ? 'A password is set.' : 'No password set yet - direct webpage access is off until you set one.'}
               </div>
+
+              <button
+                onClick={() => setShowDirectUrl((v) => !v)}
+                style={{ fontSize: 12, padding: '7px 12px', borderRadius: 8, border: `1px solid ${C.border}`, background: C.panelAlt, color: C.textSecondary, cursor: 'pointer', marginBottom: showDirectUrl ? 10 : 16 }}
+              >
+                {showDirectUrl ? 'Hide' : 'Show'} direct-access URL
+              </button>
+              {showDirectUrl && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      className="txt-input"
+                      style={{ flex: 1, fontFamily: "'JetBrains Mono', monospace" }}
+                      readOnly
+                      value={`http://${window.location.hostname}:8301`}
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <button
+                      onClick={() => navigator.clipboard.writeText(`http://${window.location.hostname}:8301`)}
+                      style={{ fontSize: 12, padding: '8px 12px', borderRadius: 8, border: `1px solid ${C.teal}`, background: C.tealTint, color: C.teal, cursor: 'pointer', fontWeight: 700, whiteSpace: 'nowrap' }}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 10, color: C.textFaint, marginTop: 4, lineHeight: 1.5 }}>
+                    http, not https - there's no certificate set up for this port, so https will just fail to connect. Open this
+                    on the same network/Tailscale connection you're using right now.
+                  </div>
+                </div>
+              )}
+
               <input
                 type="password"
                 className="txt-input"
