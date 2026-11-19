@@ -1632,6 +1632,56 @@ async function checkSolarThreshold() {
 // below the threshold) - that's the direction that actually means something for voltage, since
 // a sag under load is the signature of clipping, not a healthy-generation signal. Checked per
 // string (PV1/PV2 independently), since clipping is a per-string phenomenon.
+// Same verified SNA3000-6000 WPV fault/warning table as app/src/fault-codes.js - duplicated
+// rather than shared, since this file is CommonJS and that one's an ES module the frontend
+// build consumes; keeping both small and copying by hand avoids adding a build step just for
+// this. If one changes, the other should too.
+const FAULT_CODES = { 20: 'EPS connection fault', 21: 'PV voltage high', 24: 'PV short (both strings)', 25: 'Temperature over range' };
+const WARNING_CODES = { 4: 'Battery failure (charge/discharge blocked by BMS)', 25: 'Battery voltage high', 26: 'Battery voltage low', 27: 'Battery open', 28: 'EPS overload', 29: 'EPS voltage high' };
+
+function parseCodeValue(raw) {
+  if (raw == null || raw === '' || raw === 'unavailable' || raw === 'unknown') return null;
+  const str = String(raw).trim();
+  if (!/^\d+$/.test(str)) return null;
+  return parseInt(str, 10);
+}
+
+// Edge-triggered per code type (fault, warning) - fires once when the active code changes to a
+// new non-zero value, not on every check while it stays active, same discipline as every other
+// notification in this file.
+async function checkFaultWarningNotifications() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const faultRaw = await fetchEntityState(token, haLive.haConfig.faultCode);
+  const warningRaw = await fetchEntityState(token, haLive.haConfig.warningCode);
+  const faultNum = parseCodeValue(faultRaw);
+  const warningNum = parseCodeValue(warningRaw);
+
+  const automationState = loadAutomationState();
+
+  async function checkOne(key, num, codeTable, prefix) {
+    if (num == null) return; // not a plain decodable number right now - nothing to compare
+    const lastNum = automationState[key] != null ? automationState[key].lastNum : 0;
+    if (num !== 0 && num !== lastNum) {
+      const desc = codeTable[num] || 'not in the verified code list';
+      await sendAutomationNotification(token, store, `${prefix}${String(num).padStart(3, '0')} is now active: ${desc}.`);
+    }
+    automationState[key] = { lastNum: num };
+  }
+  await checkOne('faultCodeNotify', faultNum, FAULT_CODES, 'E');
+  await checkOne('warningCodeNotify', warningNum, WARNING_CODES, 'W');
+  saveAutomationState(automationState);
+}
+
 async function checkVoltageThreshold() {
   const token = process.env.SUPERVISOR_TOKEN;
   if (!token) return;
@@ -1671,6 +1721,7 @@ setInterval(() => {
   evaluateBatteryExcessRules().catch((e) => console.error('Battery+excess rules error:', e.message));
   checkSolarThreshold().catch((e) => console.error('Solar threshold check error:', e.message));
   checkVoltageThreshold().catch((e) => console.error('Voltage threshold check error:', e.message));
+  checkFaultWarningNotifications().catch((e) => console.error('Fault/warning notification check error:', e.message));
 }, 60 * 1000);
 setInterval(() => {
   runLightWarningFlashes().catch((e) => console.error('Light warning flash error:', e.message));

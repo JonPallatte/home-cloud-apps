@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, LabelList, Cell, Tooltip, AreaChart, Area, ReferenceLine, Legend } from 'recharts';
 import { Droplets, Shirt, UtensilsCrossed, Flame, Waves, CloudRain, Sun, Fish, Cloud, Plus, Trash2, SunDim, Settings, Home, BatteryMedium, Moon, Zap, CalendarDays, Upload, Activity, TrendingUp, Wallet, Tv, Fan, Lightbulb, Laptop, Car, Wind, Plug, AlertTriangle, EyeOff, BookOpen } from 'lucide-react';
 import { CODE_REFERENCE } from './code-reference.js';
+import { FAULT_CODES, WARNING_CODES, HIGHLIGHTED_CODES } from './fault-codes.js';
 import * as XLSX from 'xlsx';
 
 // Replaces Claude artifact's window.storage with the add-on's own backend, which persists
@@ -171,6 +172,30 @@ const COOK_PROFILES = {
   },
 };
 
+
+// SNA5000 per-input electrical limits, as specified directly (not independently re-derived from
+// a datasheet here, given this project has already hit conflicting datasheet revisions for this
+// same model elsewhere) - 3200W / 13A per MPPT, 480V max open-circuit voltage, 100-385V MPPT
+// operating range.
+const PV_LIMIT_MAX_WATTS = 3200;
+const PV_LIMIT_MAX_AMPS = 13;
+const PV_LIMIT_MAX_VOC = 480;
+const PV_LIMIT_MPPT_MIN = 100;
+const PV_LIMIT_MPPT_MAX = 385;
+
+function pvMaxBand(value, max) {
+  if (value == null) return null;
+  const pct = value / max;
+  return { pct: Math.min(pct, 1.3), overSpec: pct >= 1, color: pct >= 1 ? 'red' : pct >= 0.9 ? 'amber' : 'green' };
+}
+function pvVoltageBand(volts) {
+  if (volts == null) return null;
+  const overVoc = volts >= PV_LIMIT_MAX_VOC;
+  const belowMppt = volts < PV_LIMIT_MPPT_MIN;
+  const aboveMppt = volts > PV_LIMIT_MPPT_MAX;
+  const nearEdge = !belowMppt && !aboveMppt && (volts < PV_LIMIT_MPPT_MIN * 1.05 || volts > PV_LIMIT_MPPT_MAX * 0.95);
+  return { overSpec: overVoc, outOfMpptRange: belowMppt || aboveMppt, color: overVoc ? 'red' : (belowMppt || aboveMppt || nearEdge) ? 'amber' : 'green' };
+}
 
 function socColor(soc, floorPct, C) {
   if (soc < floorPct + 10) return C.coral;
@@ -362,6 +387,15 @@ const HA_ENTITY_SUFFIXES = {
   pv2Power: 'pv_pv2_power',
   pv1Voltage: 'pv_pv1_voltage',
   pv2Voltage: 'pv_pv2_voltage',
+  pv1Current: 'pv_pv1_current',
+  pv2Current: 'pv_pv2_current',
+  // Fault/warning/last-fault entity naming is far less certain than the power/voltage/current
+  // fields above - those three follow a confirmed, consistent suffix pattern; these three are a
+  // best-effort guess at a plausible naming, not something verified to exist under this exact
+  // name. Check these specifically against your real entity list rather than trusting auto-fill.
+  faultCode: 'status_fault_code',
+  warningCode: 'status_warning_code',
+  lastFaultCode: 'status_last_fault_code',
   pvTotalPower: 'pv_pv_power',
   loadPower: 'load_power',
   batteryChargePower: 'battery_battery_charge_power',
@@ -3104,6 +3138,124 @@ export default function PowerDashboard() {
             </ResponsiveContainer>
           </div>
         )}
+
+        {useLiveHa && (liveData.pv1Power != null || liveData.pv2Power != null) && (() => {
+          const strings = [
+            { label: 'PV1', power: liveData.pv1Power, current: liveData.pv1Current, voltage: liveData.pv1Voltage },
+            { label: 'PV2', power: liveData.pv2Power, current: liveData.pv2Current, voltage: liveData.pv2Voltage },
+          ];
+          const colorFor = { green: C.teal, amber: C.amber, red: C.coral };
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.36s' }}>
+              <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>SNA5000 input limits</div>
+              <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 14 }}>
+                Max 3200W / 13A per input, 480V max open-circuit voltage, 100-385V MPPT operating range.
+                Current is measured if your integration exposes it, otherwise derived as P ÷ V and labelled accordingly.
+              </div>
+              {strings.map((s) => {
+                const measuredCurrent = s.current != null;
+                const derivedCurrent = !measuredCurrent && s.power != null && s.voltage != null && s.voltage > 0 ? s.power / s.voltage : null;
+                const currentValue = measuredCurrent ? s.current : derivedCurrent;
+                const wattsBand = pvMaxBand(s.power, PV_LIMIT_MAX_WATTS);
+                const ampsBand = pvMaxBand(currentValue, PV_LIMIT_MAX_AMPS);
+                const voltsBand = pvVoltageBand(s.voltage);
+                const anyOverSpec = (wattsBand && wattsBand.overSpec) || (ampsBand && ampsBand.overSpec) || (voltsBand && voltsBand.overSpec);
+                return (
+                  <div key={s.label} style={{ marginBottom: 16, paddingBottom: 16, borderBottom: `1px solid ${C.border}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <span style={{ fontSize: 13, fontWeight: 700 }}>{s.label}</span>
+                      {anyOverSpec && (
+                        <span style={{ fontSize: 10, fontWeight: 700, color: C.coral, background: C.coralTint, padding: '2px 8px', borderRadius: 6 }}>OVER SPEC</span>
+                      )}
+                    </div>
+                    {[
+                      { label: 'Power', value: s.power, band: wattsBand, unit: 'W', max: PV_LIMIT_MAX_WATTS },
+                      { label: `Current${!measuredCurrent && currentValue != null ? ' (derived)' : ''}`, value: currentValue, band: ampsBand, unit: 'A', max: PV_LIMIT_MAX_AMPS },
+                    ].map((row) => (
+                      <div key={row.label} style={{ marginBottom: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: C.textFaint, marginBottom: 3 }}>
+                          <span>{row.label}</span>
+                          <span style={{ fontFamily: "'JetBrains Mono', monospace", color: row.band ? colorFor[row.band.color] : C.textFaint }}>
+                            {row.value != null ? `${round1(row.value)}${row.unit}` : '-'} / {row.max}{row.unit}
+                          </span>
+                        </div>
+                        <div style={{ height: 6, borderRadius: 3, background: C.panelAlt, overflow: 'hidden' }}>
+                          {row.band && (
+                            <div style={{ height: '100%', width: `${Math.min(row.band.pct, 1) * 100}%`, background: colorFor[row.band.color], borderRadius: 3 }} />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {s.voltage != null && (
+                      <div style={{ fontSize: 11, color: voltsBand ? colorFor[voltsBand.color] : C.textFaint, marginTop: 4 }}>
+                        Voltage: {round1(s.voltage)}V {voltsBand && voltsBand.overSpec ? '- above 480V open-circuit ceiling' : voltsBand && voltsBand.outOfMpptRange ? '- outside the 100-385V MPPT range' : '- within MPPT range'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+
+        {useLiveHa && (liveData.faultCode !== undefined || liveData.warningCode !== undefined) && (() => {
+          function parseCode(raw) {
+            if (raw == null || raw === '' || raw === 'unavailable' || raw === 'unknown') return null;
+            const str = String(raw).trim();
+            if (/^\d+$/.test(str)) return { num: parseInt(str, 10), raw: str, decodable: true };
+            return { num: null, raw: str, decodable: false };
+          }
+          const fault = parseCode(liveData.faultCode);
+          const warning = parseCode(liveData.warningCode);
+          const faultActive = fault && fault.decodable && fault.num !== 0;
+          const warningActive = warning && warning.decodable && warning.num !== 0;
+          const faultDesc = faultActive ? FAULT_CODES[fault.num] : null;
+          const warningDesc = warningActive ? WARNING_CODES[warning.num] : null;
+          const faultHighlighted = faultActive && HIGHLIGHTED_CODES.E.includes(fault.num);
+          const warningHighlighted = warningActive && HIGHLIGHTED_CODES.W.includes(warning.num);
+          const nothingActive = !faultActive && !warningActive && !(fault && !fault.decodable) && !(warning && !warning.decodable);
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.37s' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                <AlertTriangle size={16} color={faultActive ? C.coral : warningActive ? C.amber : C.textSecondary} />
+                <div style={{ fontSize: 12, color: C.textSecondary }}>Faults & warnings</div>
+              </div>
+              {nothingActive && <div style={{ fontSize: 12, color: C.teal }}>No active faults or warnings.</div>}
+              {faultActive && (
+                <div style={{ background: faultHighlighted ? C.coralTint : 'transparent', border: `1px solid ${C.coral}`, borderRadius: 10, padding: '8px 12px', marginBottom: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: C.coral }}>E{String(fault.num).padStart(3, '0')}{faultHighlighted ? ' - highlighted' : ''}</div>
+                  <div style={{ fontSize: 12, color: C.textPrimary, marginTop: 2 }}>{faultDesc || 'Not in the verified code list - raw value shown, not decoded.'}</div>
+                </div>
+              )}
+              {warningActive && (
+                <div style={{ background: warningHighlighted ? C.amberTint : 'transparent', border: `1px solid ${C.amber}`, borderRadius: 10, padding: '8px 12px', marginBottom: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: C.amber }}>W{String(warning.num).padStart(3, '0')}{warningHighlighted ? ' - highlighted' : ''}</div>
+                  <div style={{ fontSize: 12, color: C.textPrimary, marginTop: 2 }}>{warningDesc || 'Not in the verified code list - raw value shown, not decoded.'}</div>
+                </div>
+              )}
+              {fault && !fault.decodable && (
+                <div style={{ fontSize: 11, color: C.textFaint, marginBottom: 6 }}>Fault entity reports "{fault.raw}" - not a plain number, so not decoded against the code table.</div>
+              )}
+              {warning && !warning.decodable && (
+                <div style={{ fontSize: 11, color: C.textFaint }}>Warning entity reports "{warning.raw}" - not a plain number, so not decoded against the code table.</div>
+              )}
+            </div>
+          );
+        })()}
+
+        {useLiveHa && liveData.lastFaultCode !== undefined && liveData.lastFaultCode != null && liveData.lastFaultCode !== '' && (() => {
+          const str = String(liveData.lastFaultCode).trim();
+          const decodable = /^\d+$/.test(str);
+          const num = decodable ? parseInt(str, 10) : null;
+          const desc = decodable ? FAULT_CODES[num] : null;
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.375s' }}>
+              <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 8 }}>Last fault on record</div>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>{decodable ? `E${String(num).padStart(3, '0')}` : str}</div>
+              <div style={{ fontSize: 12, color: C.textFaint, marginTop: 2 }}>{decodable ? (desc || 'Not in the verified code list.') : 'Raw value - not a plain number, not decoded.'}</div>
+            </div>
+          );
+        })()}
 
         {clippingData.today && (clippingData.today.pv1.minutes > 0 || clippingData.today.pv2.minutes > 0) && (
           <div className="card fade-card" style={{ animationDelay: '0.33s' }}>
