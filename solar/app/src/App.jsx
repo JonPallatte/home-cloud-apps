@@ -104,6 +104,28 @@ const DEFAULT_SETTINGS = {
   hideRoiCalculator: false,
   hideLoadShedding: false,
   hideCookPlanner: false,
+  // Expanded hide-toggle set - same reasoning as the five above: off (shown) by default, since
+  // someone else's setup or a future version of your own might still need any of these.
+  hideInverterModel: false,
+  hideExtraSensorsCard: false,
+  hideGridLossNotifyCard: false,
+  hideSolarNotifyCard: false,
+  hideVoltageNotifyCard: false,
+  hideTempHistoryCard: false,
+  hideDailyUsageCards: false,
+  hideLimitsCard: false,
+  hideFaultsCard: false,
+  hideClippingCards: false,
+  hideWeatherForecastCard: false,
+  hideGenerationHistoryCard: false,
+  hideHourlyPatternCard: false,
+  hideSolarArrayCard: false,
+  hideBatteryHealthCard: false,
+  hideAssetRegisterCard: false,
+  hideGridRelianceCard: false,
+  hideExternalApiCard: false,
+  hideDirectLoginCard: false,
+  hideDocumentationCard: false,
   // Extra single-sensor cards - no standard HA naming convention exists for any of these
   // (Tuya pH sensors and network-traffic sensors both use whatever name you gave the device),
   // so each is just a user-picked entity ID rather than something auto-detected.
@@ -425,6 +447,64 @@ const HA_ENTITY_SUFFIXES = {
 // Most of these are sensor.* - grid-connected specifically is a binary_sensor.* in the
 // Luxpower integration (its state is the literal string "on"/"off", not a number).
 const HA_ENTITY_DOMAIN_OVERRIDE = { gridConnected: 'binary_sensor' };
+
+// Every hideable card, grouped by the tab it lives on - rendered as collapsible sections in the
+// "Hide features" card rather than one long flat list, given how many there now are. Backup &
+// restore, System settings, and the automation rule-builder are deliberately left off this list:
+// hiding your own backup mechanism or the fundamentals you'd need to adjust risks more than it
+// declutters.
+const HIDE_TOGGLE_GROUPS = [
+  {
+    tab: 'Overview',
+    toggles: [
+      { key: 'hideInverterModel', label: 'Inverter model', desc: 'The detected manufacturer/model card and its MPPT-limit comparison.' },
+      { key: 'hideExtraSensorsCard', label: 'Extra sensors', desc: 'Network traffic, pH, and gas braai temp - whichever you have configured.' },
+      { key: 'hideGridLossNotifyCard', label: 'Grid-drop notification setting', desc: 'The notify-target picker for the grid-loss automation.' },
+      { key: 'hideSolarNotifyCard', label: 'Solar-generation notification setting', desc: 'The wattage-threshold field for the "generation is strong" alert.' },
+      { key: 'hideVoltageNotifyCard', label: 'Voltage-sag notification setting', desc: 'The voltage-threshold field for the per-string sag alert.' },
+    ],
+  },
+  {
+    tab: 'Battery & Flow',
+    toggles: [
+      { key: 'hideTempHistoryCard', label: 'Battery temperature history', desc: 'The daily-peak chart, once there is history to show.' },
+      { key: 'hideDailyUsageCards', label: 'Daily usage & wasted solar', desc: "Today's usage plus the previous-days usage-vs-wasted chart." },
+      { key: 'hideLimitsCard', label: 'SNA5000 input limits', desc: 'The power/current/voltage bars against the stated inverter specs.' },
+      { key: 'hideFaultsCard', label: 'Faults & warnings', desc: 'The active-code card plus last-fault-on-record, if configured.' },
+      { key: 'hideClippingCards', label: 'Clipping tracking', desc: "Today's clipping minutes plus the previous-days chart." },
+    ],
+  },
+  {
+    tab: 'Generation & Forecast',
+    toggles: [
+      { key: 'hideDataImports', label: 'CSV/XLS data import cards', desc: 'The "Generation by string" and "Import Luxpower data" uploads, for filling in history before live Home Assistant data was connected.' },
+      { key: 'hideWeatherForecastCard', label: 'Solar forecast', desc: 'The 4-day Open-Meteo-based outlook card.' },
+      { key: 'hideGenerationHistoryCard', label: 'Generation history', desc: 'The manual daily-log entry card.' },
+      { key: 'hideHourlyPatternCard', label: 'Usage pattern by hour', desc: 'The auto-sampled typical-load-by-hour chart.' },
+    ],
+  },
+  {
+    tab: 'Loads & Automation',
+    toggles: [
+      { key: 'hideLegacyDeviceId', label: 'Manual device ID / webhook fields', desc: 'The eWeLink device ID and webhook fields under a flexible load, for controlling it without a linked Home Assistant device.' },
+      { key: 'hideCookPlanner', label: 'Cook planner', desc: 'The grill cook-time scheduler - unrelated to the solar/battery system itself.' },
+    ],
+  },
+  {
+    tab: 'System',
+    toggles: [
+      { key: 'hideRoiCalculator', label: 'ROI calculator', desc: 'The system-cost-vs-savings payback tracker, for anyone not tracking that.' },
+      { key: 'hideLoadShedding', label: 'Load shedding (EskomSePush)', desc: 'Only relevant in areas affected by load shedding - also nests the three Overview notification settings above it.' },
+      { key: 'hideSolarArrayCard', label: 'Solar array and panel cleaning', desc: 'The array editor and the cleaning-recommendation card.' },
+      { key: 'hideBatteryHealthCard', label: 'Battery health & degradation', desc: 'The projected remaining-life estimate card.' },
+      { key: 'hideAssetRegisterCard', label: 'System asset register', desc: 'The equipment cost/replacement tracker, for anyone not keeping that log.' },
+      { key: 'hideGridRelianceCard', label: 'Grid reliance & reserve', desc: 'Includes the historical-month backfill tool nested inside it.' },
+      { key: 'hideExternalApiCard', label: 'External app access', desc: 'The API key display, for anyone not using the iOS app or direct access.' },
+      { key: 'hideDirectLoginCard', label: 'Direct webpage login', desc: 'The password setup for viewing this without Home Assistant, if not using that.' },
+      { key: 'hideDocumentationCard', label: 'Documentation', desc: 'The function-by-function code reference - already collapsed by default, but can be hidden entirely.' },
+    ],
+  },
+];
 
 // Deliberately small and exact-match only - no fuzzy matching, no guessing at models we haven't
 // verified. This one entry is the only model actually cross-checked against real, observed
@@ -2639,7 +2719,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {useLiveHa && haSetupDone && (
+        {useLiveHa && haSetupDone && !settings.hideInverterModel && (
           <div className="card fade-card" style={{ animationDelay: '0.172s' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <div style={{ fontSize: 12, color: C.textSecondary }}>Inverter model</div>
@@ -2809,7 +2889,7 @@ export default function PowerDashboard() {
                 {' - checked every 2 hours to stay within the free API tier'}
               </div>
 
-              {useLiveHa && haConfig.gridConnected && (
+              {useLiveHa && haConfig.gridConnected && !settings.hideGridLossNotifyCard && (
                 <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
                   <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 6 }}>Notify me if the grid actually drops</div>
                   <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 8 }}>
@@ -2829,7 +2909,7 @@ export default function PowerDashboard() {
                 </div>
               )}
 
-              {useLiveHa && (
+              {useLiveHa && !settings.hideSolarNotifyCard && (
                 <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
                   <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 6 }}>Notify me when solar generation is strong</div>
                   <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 8 }}>
@@ -2850,7 +2930,7 @@ export default function PowerDashboard() {
                 </div>
               )}
 
-              {useLiveHa && (
+              {useLiveHa && !settings.hideVoltageNotifyCard && (
                 <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
                   <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 6 }}>Notify me when a string's voltage sags</div>
                   <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 8 }}>
@@ -2875,6 +2955,7 @@ export default function PowerDashboard() {
         </div>
         )}
 
+        {!settings.hideExtraSensorsCard && (
         <div className="card fade-card" style={{ animationDelay: '0.46s' }}>
           <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 10 }}>Extra sensors</div>
           <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 14 }}>
@@ -2908,6 +2989,7 @@ export default function PowerDashboard() {
             </div>
           ))}
         </div>
+        )}
 
         </>)}
 
@@ -3071,7 +3153,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {Object.keys(batteryTempHistory).length > 0 && (
+        {Object.keys(batteryTempHistory).length > 0 && !settings.hideTempHistoryCard && (
           <div className="card fade-card" style={{ animationDelay: '0.3s' }}>
             <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Battery temperature history</div>
             <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
@@ -3106,7 +3188,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {dailyUsage.today && (
+        {dailyUsage.today && !settings.hideDailyUsageCards && (
           <div className="card fade-card" style={{ animationDelay: '0.32s' }}>
             <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 10 }}>Today's usage</div>
             <div style={{ display: 'flex', gap: 12 }}>
@@ -3122,7 +3204,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {Object.keys(dailyUsage.history).length > 0 && (
+        {Object.keys(dailyUsage.history).length > 0 && !settings.hideDailyUsageCards && (
           <div className="card fade-card" style={{ animationDelay: '0.34s' }}>
             <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Previous days: usage vs. wasted solar</div>
             <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
@@ -3149,7 +3231,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {useLiveHa && (liveData.pv1Power != null || liveData.pv2Power != null) && (() => {
+        {useLiveHa && (liveData.pv1Power != null || liveData.pv2Power != null) && !settings.hideLimitsCard && (() => {
           const strings = [
             { label: 'PV1', power: liveData.pv1Power, current: liveData.pv1Current, voltage: liveData.pv1Voltage },
             { label: 'PV2', power: liveData.pv2Power, current: liveData.pv2Current, voltage: liveData.pv2Voltage },
@@ -3231,7 +3313,7 @@ export default function PowerDashboard() {
           );
         })()}
 
-        {useLiveHa && (liveData.faultCode !== undefined || liveData.warningCode !== undefined) && (() => {
+        {useLiveHa && (liveData.faultCode !== undefined || liveData.warningCode !== undefined) && !settings.hideFaultsCard && (() => {
           function parseCode(raw) {
             if (raw == null || raw === '' || raw === 'unavailable' || raw === 'unknown') return null;
             const str = String(raw).trim();
@@ -3276,7 +3358,7 @@ export default function PowerDashboard() {
           );
         })()}
 
-        {useLiveHa && liveData.lastFaultCode !== undefined && liveData.lastFaultCode != null && liveData.lastFaultCode !== '' && (() => {
+        {useLiveHa && liveData.lastFaultCode !== undefined && liveData.lastFaultCode != null && liveData.lastFaultCode !== '' && !settings.hideFaultsCard && (() => {
           const str = String(liveData.lastFaultCode).trim();
           const decodable = /^\d+$/.test(str);
           const num = decodable ? parseInt(str, 10) : null;
@@ -3290,7 +3372,7 @@ export default function PowerDashboard() {
           );
         })()}
 
-        {clippingData.today && (clippingData.today.pv1.minutes > 0 || clippingData.today.pv2.minutes > 0) && (
+        {clippingData.today && (clippingData.today.pv1.minutes > 0 || clippingData.today.pv2.minutes > 0) && !settings.hideClippingCards && (
           <div className="card fade-card" style={{ animationDelay: '0.33s' }}>
             <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 10 }}>Clipping today</div>
             <div style={{ display: 'flex', gap: 16 }}>
@@ -3311,7 +3393,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {Object.keys(clippingData.history).length > 0 && (
+        {Object.keys(clippingData.history).length > 0 && !settings.hideClippingCards && (
           <div className="card fade-card" style={{ animationDelay: '0.35s' }}>
             <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Previous days: clipping minutes</div>
             <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
@@ -3488,6 +3570,7 @@ export default function PowerDashboard() {
         </div>
         )}
 
+        {!settings.hideGenerationHistoryCard && (
         <div className="card fade-card" style={{ animationDelay: '0.35s' }}>
           <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 10 }}>Generation history</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
@@ -3543,6 +3626,7 @@ export default function PowerDashboard() {
             Once a category has a few logged days, its average replaces the generic default everywhere it's used - the forecast panel below and the comparison above.
           </div>
         </div>
+        )}
 
         {!settings.hideDataImports && (
         <div className="card fade-card" style={{ animationDelay: '0.42s' }}>
@@ -3609,7 +3693,7 @@ export default function PowerDashboard() {
         </div>
         )}
 
-        {profileDayCount > 0 && (
+        {profileDayCount > 0 && !settings.hideHourlyPatternCard && (
           <div className="card fade-card" style={{ animationDelay: '0.44s' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
               <Activity size={16} color={C.textSecondary} />
@@ -3685,6 +3769,7 @@ export default function PowerDashboard() {
           </div>
         )}
 
+        {!settings.hideWeatherForecastCard && (
         <div className="card fade-card" style={{ animationDelay: '0.4s' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
             <div style={{ fontSize: 12, color: C.textSecondary }}>Solar forecast</div>
@@ -3725,6 +3810,7 @@ export default function PowerDashboard() {
             Auto-updated from a real weather forecast every 3 hours - adjust any day above if you know better than the forecast for that day specifically.
           </div>
         </div>
+        )}
 
         </>)}
 
@@ -4165,68 +4251,31 @@ export default function PowerDashboard() {
             <div style={{ fontSize: 13, color: C.textSecondary }}>Hide features</div>
           </div>
           <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 14 }}>
-            These stay on by default since someone else's setup might still need them - turn off whatever's no longer relevant to yours.
+            These stay on by default since someone else's setup might still need them - turn off whatever's no longer relevant to
+            yours. Grouped by the tab each one lives on. Backup & restore, System settings, and the automation rule-builder aren't
+            in this list on purpose - those protect against data loss or are needed to adjust fundamentals, so they stay put.
           </div>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', marginBottom: 14 }}>
-            <input
-              type="checkbox"
-              checked={settings.hideDataImports}
-              onChange={(e) => setSettings((prev) => ({ ...prev, hideDataImports: e.target.checked }))}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <div style={{ fontSize: 13, color: C.textPrimary }}>CSV/XLS data import cards</div>
-              <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>The "Generation by string" and "Import Luxpower data" uploads, for filling in history before live Home Assistant data was connected.</div>
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', marginBottom: 14 }}>
-            <input
-              type="checkbox"
-              checked={settings.hideLegacyDeviceId}
-              onChange={(e) => setSettings((prev) => ({ ...prev, hideLegacyDeviceId: e.target.checked }))}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <div style={{ fontSize: 13, color: C.textPrimary }}>Manual device ID / webhook fields</div>
-              <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>The eWeLink device ID and webhook fields under a flexible load, for controlling it without a linked Home Assistant device.</div>
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', marginBottom: 14 }}>
-            <input
-              type="checkbox"
-              checked={settings.hideRoiCalculator}
-              onChange={(e) => setSettings((prev) => ({ ...prev, hideRoiCalculator: e.target.checked }))}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <div style={{ fontSize: 13, color: C.textPrimary }}>ROI calculator</div>
-              <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>The system-cost-vs-savings payback tracker, for anyone not tracking that.</div>
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', marginBottom: 14 }}>
-            <input
-              type="checkbox"
-              checked={settings.hideLoadShedding}
-              onChange={(e) => setSettings((prev) => ({ ...prev, hideLoadShedding: e.target.checked }))}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <div style={{ fontSize: 13, color: C.textPrimary }}>Load shedding (EskomSePush)</div>
-              <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>Only relevant in areas affected by load shedding.</div>
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={settings.hideCookPlanner}
-              onChange={(e) => setSettings((prev) => ({ ...prev, hideCookPlanner: e.target.checked }))}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              <div style={{ fontSize: 13, color: C.textPrimary }}>Cook planner</div>
-              <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>The grill cook-time scheduler - unrelated to the solar/battery system itself.</div>
-            </span>
-          </label>
+          {HIDE_TOGGLE_GROUPS.map((group) => (
+            <details key={group.tab} style={{ marginBottom: 10 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: C.textPrimary, padding: '8px 0' }}>
+                {group.tab} ({group.toggles.length})
+              </summary>
+              {group.toggles.map((t, i) => (
+                <label key={t.key} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', padding: '8px 4px', borderTop: i > 0 ? `1px solid ${C.border}` : 'none' }}>
+                  <input
+                    type="checkbox"
+                    checked={!!settings[t.key]}
+                    onChange={(e) => setSettings((prev) => ({ ...prev, [t.key]: e.target.checked }))}
+                    style={{ marginTop: 3 }}
+                  />
+                  <span>
+                    <div style={{ fontSize: 13, color: C.textPrimary }}>{t.label}</div>
+                    <div style={{ fontSize: 11, color: C.textFaint, marginTop: 2 }}>{t.desc}</div>
+                  </span>
+                </label>
+              ))}
+            </details>
+          ))}
         </div>
 
         <div className="card fade-card" style={{ animationDelay: '0.55s', padding: 20 }}>
@@ -4262,6 +4311,7 @@ export default function PowerDashboard() {
           {backupStatus && <div style={{ fontSize: 12, color: C.textSecondary }}>{backupStatus}</div>}
         </div>
 
+        {!settings.hideSolarArrayCard && (
         <div className="card fade-card" style={{ animationDelay: '0.6s', padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
             <SunDim size={16} color={C.textSecondary} />
@@ -4326,7 +4376,9 @@ export default function PowerDashboard() {
             Rule of thumb based on time since cleaning and days since meaningful rain (set manually above) - not a measured soiling reading. Cross-check against your actual E_day output if you want more precision.
           </div>
         </div>
+        )}
 
+        {!settings.hideExternalApiCard && (
         <div className="card fade-card" style={{ animationDelay: '0.65s', padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
             <Settings size={16} color={C.textSecondary} />
@@ -4347,7 +4399,9 @@ export default function PowerDashboard() {
             </button>
           </div>
         </div>
+        )}
 
+        {!settings.hideDirectLoginCard && (
         <div className="card fade-card" style={{ animationDelay: '0.655s', padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
             <Settings size={16} color={C.textSecondary} />
@@ -4422,6 +4476,7 @@ export default function PowerDashboard() {
             </>
           )}
         </div>
+        )}
 
         <div className="card fade-card" style={{ animationDelay: '0.65s', padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
@@ -4580,6 +4635,7 @@ export default function PowerDashboard() {
         </div>
         )}
 
+        {!settings.hideGridRelianceCard && (
         <div className="card fade-card" style={{ animationDelay: '0.71s' }}>
           <div style={{ fontSize: 13, color: C.textSecondary, marginBottom: 12 }}>Grid reliance & reserve</div>
 
@@ -4637,7 +4693,9 @@ export default function PowerDashboard() {
             </button>
           </div>
         </div>
+        )}
 
+        {!settings.hideBatteryHealthCard && (
         <div className="card fade-card" style={{ animationDelay: '0.72s' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
             <Activity size={14} color={C.textSecondary} />
@@ -4719,7 +4777,9 @@ export default function PowerDashboard() {
             </>
           )}
         </div>
+        )}
 
+        {!settings.hideAssetRegisterCard && (
         <div className="card fade-card" style={{ animationDelay: '0.74s' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
             <TrendingUp size={14} color={C.textSecondary} />
@@ -4814,6 +4874,7 @@ export default function PowerDashboard() {
             The CSV download lists every item with date, cost, and per-unit price for insurance documentation or a lightning/theft claim - keep it somewhere safe alongside your policy.
           </div>
         </div>
+        )}
 
         {!settings.hideCookPlanner && (
         <div className="card fade-card" style={{ animationDelay: '0.7s' }}>
@@ -4877,6 +4938,7 @@ export default function PowerDashboard() {
         </div>
         )}
 
+        {!settings.hideDocumentationCard && (
         <div className="card fade-card" style={{ animationDelay: '0.7s', padding: 20 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <BookOpen size={16} color={C.textSecondary} />
@@ -4903,6 +4965,7 @@ export default function PowerDashboard() {
             </details>
           ))}
         </div>
+        )}
         </>)}
 
         <div style={{ fontSize: 12, color: C.textFaint, textAlign: 'center', lineHeight: 1.6 }}>
