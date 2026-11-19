@@ -872,6 +872,7 @@ export default function PowerDashboard() {
   const [notifyService, setNotifyServiceState] = useState('');
   const [notifyServiceOptions, setNotifyServiceOptions] = useState([]);
   const [solarNotifyThresholdWatts, setSolarNotifyThresholdWatts] = useState('');
+  const [voltageNotifyThresholdV, setVoltageNotifyThresholdV] = useState('');
   const [batteryTempHistory, setBatteryTempHistory] = useState({});
   const [dailyUsage, setDailyUsage] = useState({ history: {}, today: null });
   const [clippingData, setClippingData] = useState({ history: {}, today: null });
@@ -965,6 +966,10 @@ export default function PowerDashboard() {
       try {
         const resSolarThreshold = await storage.get('solar-notify-threshold-watts');
         if (resSolarThreshold && resSolarThreshold.value) setSolarNotifyThresholdWatts(resSolarThreshold.value);
+      } catch (e) {}
+      try {
+        const resVoltageThreshold = await storage.get('voltage-notify-threshold-v');
+        if (resVoltageThreshold && resVoltageThreshold.value) setVoltageNotifyThresholdV(resVoltageThreshold.value);
       } catch (e) {}
       try {
         const resHa = await storage.get('ha-live-config');
@@ -1087,6 +1092,11 @@ export default function PowerDashboard() {
     if (!loaded) return;
     storage.set('solar-notify-threshold-watts', solarNotifyThresholdWatts).catch(() => {});
   }, [solarNotifyThresholdWatts, loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    storage.set('voltage-notify-threshold-v', voltageNotifyThresholdV).catch(() => {});
+  }, [voltageNotifyThresholdV, loaded]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -2741,6 +2751,27 @@ export default function PowerDashboard() {
                       onChange={(e) => setSolarNotifyThresholdWatts(e.target.value)}
                     />
                     <span style={{ fontSize: 13, color: C.textSecondary }}>W</span>
+                  </div>
+                </div>
+              )}
+
+              {useLiveHa && (
+                <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+                  <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 6 }}>Notify me when a string's voltage sags</div>
+                  <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 8 }}>
+                    Fires once per string when its voltage drops below this - a sag like that under load is the signature of
+                    clipping, not just low generation. Checked independently for PV1 and PV2. Leave blank or 0 to turn this off.
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      type="number"
+                      className="kwh-input"
+                      style={{ flex: 1, width: 'auto' }}
+                      placeholder="e.g. 320"
+                      value={voltageNotifyThresholdV}
+                      onChange={(e) => setVoltageNotifyThresholdV(e.target.value)}
+                    />
+                    <span style={{ fontSize: 13, color: C.textSecondary }}>V</span>
                   </div>
                 </div>
               )}

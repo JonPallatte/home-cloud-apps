@@ -1427,12 +1427,50 @@ async function checkSolarThreshold() {
   saveAutomationState(automationState);
 }
 
+// Same shape as checkSolarThreshold above, but inverted: wattage notifies on the rising edge
+// (generation getting strong), voltage notifies on the falling edge (a string's voltage sagging
+// below the threshold) - that's the direction that actually means something for voltage, since
+// a sag under load is the signature of clipping, not a healthy-generation signal. Checked per
+// string (PV1/PV2 independently), since clipping is a per-string phenomenon.
+async function checkVoltageThreshold() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const thresholdVolts = Number(store['voltage-notify-threshold-v']);
+  if (!thresholdVolts || thresholdVolts <= 0) return; // feature is off unless a threshold is actually set
+
+  const pv1Voltage = await fetchEntityState(token, haLive.haConfig.pv1Voltage);
+  const pv2Voltage = await fetchEntityState(token, haLive.haConfig.pv2Voltage);
+  const automationState = loadAutomationState();
+
+  async function checkSide(key, label, voltage) {
+    if (voltage == null) return;
+    const wasBelow = automationState[key] ? automationState[key].wasBelow : false;
+    const isBelow = voltage < thresholdVolts;
+    if (isBelow && !wasBelow) {
+      await sendAutomationNotification(token, store, `${label} voltage has dropped below ${thresholdVolts}V (currently ${Math.round(voltage * 10) / 10}V) - likely clipping.`);
+    }
+    automationState[key] = { wasBelow: isBelow };
+  }
+  await checkSide('voltageThresholdPv1', 'PV1', pv1Voltage);
+  await checkSide('voltageThresholdPv2', 'PV2', pv2Voltage);
+  saveAutomationState(automationState);
+}
+
 setInterval(() => {
   evaluateAutomationRules().catch((e) => console.error('Automation rules error:', e.message));
   checkGridLoss().catch((e) => console.error('Grid loss check error:', e.message));
   evaluateApplianceCapRules().catch((e) => console.error('Appliance cap rules error:', e.message));
   evaluateBatteryExcessRules().catch((e) => console.error('Battery+excess rules error:', e.message));
   checkSolarThreshold().catch((e) => console.error('Solar threshold check error:', e.message));
+  checkVoltageThreshold().catch((e) => console.error('Voltage threshold check error:', e.message));
 }, 60 * 1000);
 setInterval(() => {
   runLightWarningFlashes().catch((e) => console.error('Light warning flash error:', e.message));
