@@ -44,13 +44,213 @@ function getOrCreateApiKey() {
 
 const INGRESS_SOURCE_IP = '172.30.32.2';
 
+// --- Direct-access login (password-based, for viewing this as a plain webpage without going
+// through Home Assistant at all) ---
+//
+// Security choices made here, and why:
+// - Passwords are hashed with scrypt (Node's built-in, no native module to compile across
+//   aarch64/amd64/armv7 - bcrypt would need a native build per architecture). A random salt per
+//   password, and a constant-time comparison on verify so a timing side-channel can't leak how
+//   much of the hash matched.
+// - Sessions are a random 32-byte token held in memory (not written to /data) mapping to an
+//   expiry - a token is useless without the running server's own in-memory map, and a restart
+//   simply requires signing in again rather than something sensitive sitting on disk.
+// - The password can only ever be SET or CHANGED through ingress (i.e., from inside Home
+//   Assistant's own already-authenticated session) - never via an existing session cookie or the
+//   iOS app's API key. Those are lower-trust paths; letting either of them escalate to changing
+//   the credential itself would defeat the point of separating them.
+// - Login attempts are rate-limited per source IP (5 tries, then a cooldown) - a basic, real
+//   guard against a brute-force script without needing a heavier library for a single-user app.
+// - The session cookie is HttpOnly (JavaScript can't read it, so XSS can't steal it) and
+//   SameSite=Strict (the browser won't send it on a cross-site request, so CSRF can't ride on
+//   it). Secure is added only when the request actually arrived over HTTPS - set unconditionally,
+//   the cookie would silently never be sent over a plain Tailscale HTTP connection, which is a
+//   realistic way to access this.
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored) return false;
+  const [salt, hash] = stored.split(':');
+  if (!salt || !hash) return false;
+  const hashBuffer = Buffer.from(hash, 'hex');
+  const candidateBuffer = crypto.scryptSync(password, salt, 64);
+  if (hashBuffer.length !== candidateBuffer.length) return false;
+  return crypto.timingSafeEqual(hashBuffer, candidateBuffer);
+}
+
+const sessions = new Map(); // token -> { expires }
+const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+function createSession() {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, { expires: Date.now() + SESSION_DURATION_MS });
+  return token;
+}
+function validateSession(token) {
+  if (!token) return false;
+  const session = sessions.get(token);
+  if (!session) return false;
+  if (Date.now() > session.expires) {
+    sessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+const loginAttempts = new Map(); // ip -> { count, lockedUntil }
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_MS = 60 * 1000;
+
+function loginRateLimited(ip) {
+  const entry = loginAttempts.get(ip);
+  if (!entry || !entry.lockedUntil) return false;
+  return Date.now() < entry.lockedUntil;
+}
+function recordFailedLogin(ip) {
+  const entry = loginAttempts.get(ip) || { count: 0, lockedUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= MAX_LOGIN_ATTEMPTS) {
+    entry.lockedUntil = Date.now() + LOGIN_LOCKOUT_MS;
+    entry.count = 0;
+  }
+  loginAttempts.set(ip, entry);
+}
+function recordSuccessfulLogin(ip) {
+  loginAttempts.delete(ip);
+}
+
+// No cookie-parsing dependency - the format this needs to read is simple enough (`a=b; c=d`)
+// that a tiny parser here is more auditable than pulling in a package for it.
+function parseCookies(req) {
+  const header = req.headers.cookie;
+  const out = {};
+  if (!header) return out;
+  header.split(';').forEach((pair) => {
+    const idx = pair.indexOf('=');
+    if (idx === -1) return;
+    out[pair.slice(0, idx).trim()] = decodeURIComponent(pair.slice(idx + 1).trim());
+  });
+  return out;
+}
+
+const LOGIN_PAGE_HTML = `<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar - Sign in</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background: #12161B; color: #fff; display: flex; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; margin: 0; }
+  form { background: #1C222B; padding: 32px; border-radius: 16px; width: min(90vw, 340px); }
+  h1 { font-size: 20px; margin: 0 0 20px; }
+  input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #333; background: #12161B; color: #fff; font-size: 16px; margin-bottom: 12px; }
+  button { width: 100%; padding: 12px; border-radius: 8px; border: none; background: #F5A623; color: #000; font-weight: 700; font-size: 15px; cursor: pointer; }
+  #err { color: #FF6B6B; font-size: 13px; margin-bottom: 12px; min-height: 16px; }
+</style></head>
+<body>
+<form id="f">
+  <h1>Solar</h1>
+  <div id="err"></div>
+  <input type="password" id="pw" placeholder="Password" autofocus required>
+  <button type="submit">Sign in</button>
+</form>
+<script>
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('err');
+  err.textContent = '';
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: document.getElementById('pw').value }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      window.location.href = '/';
+    } else {
+      err.textContent = data.error || 'Sign in failed.';
+    }
+  } catch (e) {
+    err.textContent = 'Could not reach the server.';
+  }
+});
+</script>
+</body></html>`;
+
+app.post('/api/auth/login', (req, res) => {
+  const ip = (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
+  if (loginRateLimited(ip)) {
+    return res.status(429).json({ error: 'Too many attempts - wait a minute and try again.' });
+  }
+  const store = loadStore();
+  const storedHash = store['direct-access-password-hash'];
+  if (!storedHash) {
+    return res.status(400).json({ error: 'No password has been set yet - set one from inside Home Assistant first (System settings).' });
+  }
+  const { password } = req.body || {};
+  if (!password || !verifyPassword(password, storedHash)) {
+    recordFailedLogin(ip);
+    return res.status(401).json({ error: 'Incorrect password.' });
+  }
+  recordSuccessfulLogin(ip);
+  const token = createSession();
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie', `solar_session=${token}; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(SESSION_DURATION_MS / 1000)}; Path=/${secure ? '; Secure' : ''}`);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const cookies = parseCookies(req);
+  if (cookies.solar_session) sessions.delete(cookies.solar_session);
+  res.setHeader('Set-Cookie', 'solar_session=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/');
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/status', (req, res) => {
+  const store = loadStore();
+  res.json({ passwordSet: !!store['direct-access-password-hash'] });
+});
+
+// Deliberately separate from the main gate below, and stricter: only genuine ingress traffic
+// (Home Assistant's own already-authenticated session) can set or change this password - not an
+// existing direct-access session, and not the iOS app's API key. See the block comment above.
+app.post('/api/auth/set-password', (req, res) => {
+  const sourceIp = (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
+  if (sourceIp !== INGRESS_SOURCE_IP) {
+    return res.status(403).json({ error: 'The direct-access password can only be set from inside the Home Assistant web UI.' });
+  }
+  const { password } = req.body || {};
+  if (!password || password.length < 8) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  }
+  const store = loadStore();
+  store['direct-access-password-hash'] = hashPassword(password);
+  saveStore(store);
+  sessions.clear(); // changing the password invalidates every existing direct-access session
+  res.json({ ok: true });
+});
+
 function requireApiKeyUnlessIngress(req, res, next) {
+  if (req.path === '/api/auth/login' || req.path === '/api/auth/status') return next(); // must be reachable pre-auth
   const sourceIp = (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
   if (sourceIp === INGRESS_SOURCE_IP) return next(); // genuine ingress traffic - HA already authenticated this user
   const providedKey = req.headers['x-api-key'];
   const realKey = getOrCreateApiKey();
   if (providedKey && providedKey === realKey) return next();
-  res.status(401).json({ error: 'Missing or invalid X-API-Key header.' });
+  const cookies = parseCookies(req);
+  if (validateSession(cookies.solar_session)) return next();
+
+  // Not authenticated by any of the three paths above. A browser asking for a page gets a login
+  // form; anything else (the API itself, fetch calls) gets a plain 401 rather than an HTML page
+  // it can't do anything useful with.
+  const wantsHtml = (req.headers.accept || '').includes('text/html');
+  if (wantsHtml && req.method === 'GET') {
+    return res.status(401).type('html').send(LOGIN_PAGE_HTML);
+  }
+  res.status(401).json({ error: 'Not signed in.' });
 }
 
 app.use(requireApiKeyUnlessIngress);

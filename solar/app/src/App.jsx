@@ -880,6 +880,11 @@ export default function PowerDashboard() {
   const [backupStatus, setBackupStatus] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
   const [apiKey, setApiKey] = useState(null);
+  const [directAccessStatus, setDirectAccessStatus] = useState('loading');
+  const [directAccessPasswordSet, setDirectAccessPasswordSet] = useState(false);
+  const [newDirectPassword, setNewDirectPassword] = useState('');
+  const [confirmDirectPassword, setConfirmDirectPassword] = useState('');
+  const [directPasswordError, setDirectPasswordError] = useState('');
   const [efficiencyUpliftPct, setEfficiencyUpliftPct] = useState('0');
   const [monthlyPvByString, setMonthlyPvByString] = useState([]);
   const [capturedPvLog, setCapturedPvLog] = useState({});
@@ -1363,6 +1368,23 @@ export default function PowerDashboard() {
         if (!cancelled && data) setApiKey(data.key);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('api/auth/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setDirectAccessPasswordSet(!!data.passwordSet);
+        setDirectAccessStatus('ready');
+      })
+      .catch(() => {
+        if (!cancelled) setDirectAccessStatus('ready');
+      });
     return () => {
       cancelled = true;
     };
@@ -2071,6 +2093,35 @@ export default function PowerDashboard() {
       setInverterModel({ error: 'Could not reach the backend to check' });
     } finally {
       setInverterModelLoading(false);
+    }
+  }
+
+  async function saveDirectAccessPassword() {
+    setDirectPasswordError('');
+    if (newDirectPassword.length < 8) {
+      setDirectPasswordError('Password must be at least 8 characters.');
+      return;
+    }
+    if (newDirectPassword !== confirmDirectPassword) {
+      setDirectPasswordError('Passwords do not match.');
+      return;
+    }
+    try {
+      const res = await fetch('api/auth/set-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: newDirectPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDirectPasswordError(data.error || 'Could not save the password.');
+        return;
+      }
+      setDirectAccessPasswordSet(true);
+      setNewDirectPassword('');
+      setConfirmDirectPassword('');
+    } catch (e) {
+      setDirectPasswordError('Could not reach the backend to save this.');
     }
   }
 
@@ -4072,7 +4123,7 @@ export default function PowerDashboard() {
           </div>
           <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 10 }}>
             For a native mobile app or any client outside Home Assistant's own ingress - paste this key as the
-            X-API-Key header on requests to this add-on's direct port (8300). Only shown here, reached via ingress,
+            X-API-Key header on requests to this add-on's direct port (8301). Only shown here, reached via ingress,
             which is itself already authenticated by Home Assistant.
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 20 }}>
@@ -4084,6 +4135,50 @@ export default function PowerDashboard() {
               Copy
             </button>
           </div>
+        </div>
+
+        <div className="card fade-card" style={{ animationDelay: '0.655s', padding: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+            <Settings size={16} color={C.textSecondary} />
+            <div style={{ fontSize: 13, color: C.textSecondary }}>Direct webpage login</div>
+          </div>
+          <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 14 }}>
+            Lets you open this dashboard directly at this device's address on port 8301, sign in with a password, and use it
+            without going through Home Assistant at all. This password can only be set or changed from here (inside Home
+            Assistant's own login) - not from the direct-access side itself, so a leaked session or API key alone could never
+            be used to take it over. Sign-in attempts are rate-limited after 5 failures.
+          </div>
+          {directAccessStatus === 'loading' && <div style={{ fontSize: 12, color: C.textFaint }}>Checking...</div>}
+          {directAccessStatus !== 'loading' && (
+            <>
+              <div style={{ fontSize: 12, color: directAccessPasswordSet ? C.teal : C.textFaint, marginBottom: 12 }}>
+                {directAccessPasswordSet ? 'A password is set.' : 'No password set yet - direct webpage access is off until you set one.'}
+              </div>
+              <input
+                type="password"
+                className="txt-input"
+                style={{ width: '100%', marginBottom: 8 }}
+                placeholder="New password (min. 8 characters)"
+                value={newDirectPassword}
+                onChange={(e) => setNewDirectPassword(e.target.value)}
+              />
+              <input
+                type="password"
+                className="txt-input"
+                style={{ width: '100%', marginBottom: 10 }}
+                placeholder="Confirm new password"
+                value={confirmDirectPassword}
+                onChange={(e) => setConfirmDirectPassword(e.target.value)}
+              />
+              {directPasswordError && <div style={{ fontSize: 12, color: C.coral, marginBottom: 10 }}>{directPasswordError}</div>}
+              <button
+                onClick={saveDirectAccessPassword}
+                style={{ fontSize: 12, padding: '8px 14px', borderRadius: 8, border: 'none', background: C.teal, color: C.bg, cursor: 'pointer', fontWeight: 700 }}
+              >
+                {directAccessPasswordSet ? 'Change password' : 'Set password'}
+              </button>
+            </>
+          )}
         </div>
 
         <div className="card fade-card" style={{ animationDelay: '0.65s', padding: 20 }}>
