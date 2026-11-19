@@ -1,0 +1,1399 @@
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+
+const crypto = require('crypto');
+const WebSocket = require('ws');
+
+const app = express();
+// Default Express JSON body limit is 100kb - fine for every other request this app makes,
+// but a full data export/import bundle (months of daily history, hourly samples, etc.
+// accumulated over time) can genuinely exceed that, so the limit is raised here instead of
+// discovering this as a silent "request too large" failure on someone's real import attempt.
+app.use(express.json({ limit: '20mb' }));
+
+const DATA_FILE = '/data/storage.json';
+
+function loadStore() {
+  try {
+    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveStore(store) {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  fs.writeFileSync(DATA_FILE, JSON.stringify(store));
+}
+
+// --- External API access (for the iOS app, or any client that isn't the ingress-served web UI) ---
+// Ingress only ever proxies from Home Assistant's own internal IP (172.30.32.2 - this is
+// Home Assistant's own documented, fixed address for this, not something guessed) - a request
+// arriving from anywhere else has bypassed Home Assistant's login entirely, so it needs its
+// own check instead. The key is generated once and persisted, not hardcoded, so it's unique
+// per install.
+function getOrCreateApiKey() {
+  const store = loadStore();
+  if (store['ios-api-key']) return store['ios-api-key'];
+  const key = crypto.randomBytes(24).toString('hex');
+  store['ios-api-key'] = key;
+  saveStore(store);
+  return key;
+}
+
+const INGRESS_SOURCE_IP = '172.30.32.2';
+
+function requireApiKeyUnlessIngress(req, res, next) {
+  const sourceIp = (req.ip || req.socket.remoteAddress || '').replace('::ffff:', '');
+  if (sourceIp === INGRESS_SOURCE_IP) return next(); // genuine ingress traffic - HA already authenticated this user
+  const providedKey = req.headers['x-api-key'];
+  const realKey = getOrCreateApiKey();
+  if (providedKey && providedKey === realKey) return next();
+  res.status(401).json({ error: 'Missing or invalid X-API-Key header.' });
+}
+
+app.use(requireApiKeyUnlessIngress);
+
+// Lets the web UI display the key (reached via ingress, so this itself needs no key) so you
+// can copy it into the iOS app once, during its own setup.
+app.get('/api/ios-api-key', (req, res) => {
+  res.json({ key: getOrCreateApiKey() });
+});
+
+// Lets the frontend report a crash into this same log, since a browser-side JS error
+// otherwise never reaches here at all - the add-on log would show nothing while the page
+// goes blank, which is exactly the "tell me how to see what's happening" problem.
+app.post('/api/client-error', (req, res) => {
+  console.error('--- FRONTEND ERROR ---');
+  console.error(req.body.message || 'No message');
+  console.error(req.body.stack || 'No stack trace');
+  console.error('----------------------');
+  res.json({ ok: true });
+});
+
+// --- Storage endpoints (replaces localStorage - now shared across every device that opens this) ---
+app.get('/api/storage/:key', (req, res) => {
+  const store = loadStore();
+  const value = store[req.params.key];
+  if (value === undefined) return res.json(null);
+  res.json({ key: req.params.key, value });
+});
+
+app.post('/api/storage/:key', (req, res) => {
+  const store = loadStore();
+  store[req.params.key] = req.body.value;
+  saveStore(store);
+  res.json({ key: req.params.key, value: req.body.value });
+});
+
+// --- Home Assistant entity proxy (SUPERVISOR_TOKEN never leaves the server) ---
+app.get('/api/ha/states/:entity_id', async (req, res) => {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) {
+    return res.status(500).json({ error: 'SUPERVISOR_TOKEN not set - is homeassistant_api: true in config.yaml, and has this add-on been restarted since adding it?' });
+  }
+  try {
+    const r = await fetch(`http://supervisor/core/api/states/${req.params.entity_id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!r.ok) {
+      const text = await r.text();
+      return res.status(r.status).json({ error: `Home Assistant returned ${r.status}: ${text}` });
+    }
+    const data = await r.json();
+    res.json({ entity_id: data.entity_id, state: data.state, attributes: data.attributes });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Lists real entities for a given domain (switch, light, sensor, ...) so the frontend can
+// build live dropdowns instead of needing another manual JSON upload whenever a device is added.
+app.get('/api/ha/entity-list', async (req, res) => {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) {
+    return res.status(500).json({ error: 'SUPERVISOR_TOKEN not set - is homeassistant_api: true in config.yaml, and has this add-on been restarted since adding it?' });
+  }
+  try {
+    const r = await fetch('http://supervisor/core/api/states', { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) {
+      const text = await r.text();
+      return res.status(r.status).json({ error: `Home Assistant returned ${r.status}: ${text}` });
+    }
+    const all = await r.json();
+    const domain = req.query.domain;
+    const filtered = all
+      .filter((e) => !domain || e.entity_id.startsWith(domain + '.'))
+      .map((e) => ({ entity_id: e.entity_id, friendly_name: e.attributes.friendly_name || e.entity_id, state: e.state }))
+      .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name));
+    res.json(filtered);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Calls any Home Assistant service (switch.turn_on, light.turn_on with color, etc.) - this is
+// the control counterpart to the read-only states proxy above. Same security boundary: the
+// SUPERVISOR_TOKEN stays server-side, the frontend only ever sends domain/service/entity/data.
+// --- Inverter model detection (WebSocket) ---
+// Everything else in this file talks to Home Assistant over plain REST. Model detection is the
+// one exception: a device's manufacturer/model only lives in the device registry, which the
+// REST API doesn't expose at all - only the WebSocket API does. So this is its own small,
+// self-contained client rather than touching the REST helpers above.
+
+// Messages can arrive in any order relative to when they were sent (HA may interleave event
+// pushes or resolve out of sequence) - every request carries its own id, and the response is
+// matched by that id rather than assumed to come back next-in-line.
+function haWebSocketRequest(messages, { timeoutMs = 10000 } = {}) {
+  // messages: ordered list of {type, ...fields} to send once authenticated, each given its own id.
+  // Returns a promise of an array of results, one per message, in the same order given.
+  return new Promise((resolve, reject) => {
+    const token = process.env.SUPERVISOR_TOKEN;
+    if (!token) return reject(new Error('No SUPERVISOR_TOKEN available'));
+
+    const ws = new WebSocket('ws://supervisor/core/websocket');
+    const results = new Array(messages.length);
+    const pending = new Map(); // id -> index into results/messages
+    let authed = false;
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      ws.terminate();
+      reject(new Error('Home Assistant WebSocket request timed out'));
+    }, timeoutMs);
+
+    function finish(err, value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { ws.close(); } catch (e) {}
+      if (err) reject(err);
+      else resolve(value);
+    }
+
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch (e) {
+        return; // not valid JSON - ignore rather than crash the whole request
+      }
+
+      if (msg.type === 'auth_required') {
+        ws.send(JSON.stringify({ type: 'auth', access_token: token }));
+        return;
+      }
+      if (msg.type === 'auth_invalid') {
+        return finish(new Error('Home Assistant WebSocket auth rejected'));
+      }
+      if (msg.type === 'auth_ok') {
+        authed = true;
+        messages.forEach((m, i) => {
+          const id = i + 1;
+          pending.set(id, i);
+          ws.send(JSON.stringify({ id, ...m }));
+        });
+        return;
+      }
+      if (msg.type === 'result' && pending.has(msg.id)) {
+        const idx = pending.get(msg.id);
+        pending.delete(msg.id);
+        results[idx] = msg.success ? msg.result : null;
+        if (pending.size === 0) finish(null, results);
+        return;
+      }
+      // Anything else (event pushes, pings) is not relevant to this request - ignored, not an error.
+    });
+
+    ws.on('error', (err) => finish(err));
+    ws.on('close', () => {
+      if (!settled && authed && pending.size > 0) finish(new Error('Home Assistant WebSocket closed before all responses arrived'));
+      else if (!settled) finish(new Error('Home Assistant WebSocket closed before authenticating'));
+    });
+  });
+}
+
+let cachedInverterModel = null; // detection result doesn't change at runtime - fetched once, cached
+
+async function detectInverterModel(anchorEntityId) {
+  if (!anchorEntityId) return { error: 'No entity configured yet to detect the device from' };
+  try {
+    const [entityEntry, devices] = await haWebSocketRequest([
+      { type: 'config/entity_registry/get', entity_id: anchorEntityId },
+      { type: 'config/device_registry/list' },
+    ]);
+    if (!entityEntry || !entityEntry.device_id) {
+      return { error: `Could not find a registry entry for ${anchorEntityId}` };
+    }
+    const device = (devices || []).find((d) => d.id === entityEntry.device_id);
+    if (!device) return { error: 'Entity found, but no matching device in the device registry' };
+    return {
+      manufacturer: device.manufacturer || null,
+      model: device.model || null,
+      name: device.name_by_user || device.name || null,
+    };
+  } catch (e) {
+    return { error: e.message };
+  }
+}
+
+app.get('/api/ha/inverter-model', async (req, res) => {
+  if (cachedInverterModel && !req.query.refresh) return res.json(cachedInverterModel);
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return res.json({ error: 'No Home Assistant configuration saved yet' });
+  }
+  const anchor = haLive.haConfig && (haLive.haConfig.pv1Power || haLive.haConfig.batterySoc || haLive.haConfig.loadPower);
+  const result = await detectInverterModel(anchor);
+  cachedInverterModel = result;
+  res.json(result);
+});
+
+app.post('/api/ha/call-service', async (req, res) => {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) {
+    return res.status(500).json({ error: 'SUPERVISOR_TOKEN not set.' });
+  }
+  const { domain, service, entity_id, data } = req.body;
+  if (!domain || !service || !entity_id) {
+    return res.status(400).json({ error: 'domain, service, and entity_id are required' });
+  }
+  try {
+    const r = await fetch(`http://supervisor/core/api/services/${domain}/${service}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity_id, ...(data || {}) }),
+    });
+    if (!r.ok) {
+      const text = await r.text();
+      return res.status(r.status).json({ error: `Home Assistant returned ${r.status}: ${text}` });
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- Automatic daily capture (PV by string, generation total, battery charge/discharge) ---
+// "energy today" entities reset to ~0 at local midnight and climb through the day. By polling
+// periodically and watching for that reset, we can log each day's real final totals with no
+// manual export needed - but only going forward from when this is first enabled; it has no way
+// to know what happened on days before it was watching.
+const TRACKER_FILE = '/data/daily-tracker.json';
+const DAILY_LOG_FILE = '/data/daily-capture-log.json';
+const LAT = -26.2041; // central Johannesburg (archived copy)
+const LON = 28.0473;
+let cachedTimezone = null;
+
+// Every metric we watch, and which saved entity-ID field it reads from. PV1/PV2 are the trigger
+// for "a new day has started" (most reliable - solar reliably hits zero overnight); the others
+// just get captured alongside whenever that trigger fires, since they all reset together.
+const DAILY_METRICS = {
+  pv1: 'pv1EnergyToday',
+  pv2: 'pv2EnergyToday',
+  pvTotal: 'pvTodayTotal',
+  chargeToday: 'batteryChargeTodayEntity',
+  dischargeToday: 'batteryDischargeTodayEntity',
+  gridTodayKwh: 'gridFromGridTodayEntity',
+  loadTodayKwh: 'loadTodayEntity',
+};
+
+function loadTracker() {
+  try {
+    return JSON.parse(fs.readFileSync(TRACKER_FILE, 'utf8'));
+  } catch (e) {
+    return { lastValues: {}, lastDate: null };
+  }
+}
+function saveTracker(t) {
+  fs.mkdirSync(path.dirname(TRACKER_FILE), { recursive: true });
+  fs.writeFileSync(TRACKER_FILE, JSON.stringify(t));
+}
+function loadDailyLog() {
+  try {
+    return JSON.parse(fs.readFileSync(DAILY_LOG_FILE, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+function saveDailyLog(log) {
+  fs.mkdirSync(path.dirname(DAILY_LOG_FILE), { recursive: true });
+  fs.writeFileSync(DAILY_LOG_FILE, JSON.stringify(log));
+}
+
+async function getHaTimezone(token) {
+  if (cachedTimezone) return cachedTimezone;
+  try {
+    const r = await fetch('http://supervisor/core/api/config', { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) return 'UTC';
+    const data = await r.json();
+    cachedTimezone = data.time_zone || 'UTC';
+    return cachedTimezone;
+  } catch (e) {
+    return 'UTC';
+  }
+}
+
+function localDateString(tz, date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+// "HH:MM" in the given zone, for comparing against a rule's earliest-on-time setting.
+function localTimeHHMM(tz, date) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(date);
+  const h = parts.find((p) => p.type === 'hour').value;
+  const m = parts.find((p) => p.type === 'minute').value;
+  return `${h}:${m}`;
+}
+
+async function fetchEntityState(token, entityId) {
+  if (!entityId) return null;
+  try {
+    const r = await fetch(`http://supervisor/core/api/states/${entityId}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const n = Number(data.state);
+    return Number.isFinite(n) ? n : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function categorizeWeatherCode(code) {
+  if (code <= 1) return 'Clear';
+  if (code <= 3) return 'Overcast';
+  return 'Rain';
+}
+
+// Looks up the ACTUAL recorded weather (not a forecast) for a specific completed day, so
+// auto-captured days get a real category instead of needing the user to set one by hand.
+async function fetchHistoricalWeatherCategory(dateStr) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&daily=weather_code&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const data = await r.json();
+    const code = data.daily && data.daily.weather_code && data.daily.weather_code[0];
+    return code != null ? categorizeWeatherCode(code) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// --- Upcoming weather forecast (auto-fills the "Solar forecast" card) ---
+// Originally this had to be a manual-entry-only card, because the Claude-artifact sandbox
+// this app first lived in blocked outbound calls to arbitrary hosts. That constraint doesn't
+// exist here - this backend has real internet access - so there's no reason this still
+// needs to be typed in by hand. Independent of the HA/Luxpower connection entirely; only
+// needs a lat/lon, not any live entity.
+const FORECAST_CACHE_FILE = '/data/weather-forecast-cache.json';
+
+function loadForecastCache() {
+  try {
+    return JSON.parse(fs.readFileSync(FORECAST_CACHE_FILE, 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+function saveForecastCache(data) {
+  fs.mkdirSync(path.dirname(FORECAST_CACHE_FILE), { recursive: true });
+  fs.writeFileSync(FORECAST_CACHE_FILE, JSON.stringify(data));
+}
+
+app.get('/api/weather-forecast', (req, res) => {
+  res.json(loadForecastCache() || { fetched: null, days: [] });
+});
+
+async function pollWeatherForecast() {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&daily=weather_code&forecast_days=4&timezone=auto`;
+    const r = await fetch(url);
+    if (!r.ok) {
+      saveForecastCache({ fetched: new Date().toISOString(), days: [], error: `Open-Meteo returned ${r.status}` });
+      return;
+    }
+    const data = await r.json();
+    const dates = (data.daily && data.daily.time) || [];
+    const codes = (data.daily && data.daily.weather_code) || [];
+    const days = dates.map((date, i) => ({ date, category: categorizeWeatherCode(codes[i]) }));
+    saveForecastCache({ fetched: new Date().toISOString(), days, error: null });
+  } catch (e) {
+    saveForecastCache({ fetched: new Date().toISOString(), days: [], error: e.message });
+  }
+}
+
+setInterval(() => {
+  pollWeatherForecast().catch((e) => console.error('Weather forecast poll error:', e.message));
+}, 3 * 60 * 60 * 1000);
+setTimeout(() => pollWeatherForecast().catch((e) => console.error('Weather forecast poll error:', e.message)), 5000);
+
+async function pollDailyCapture() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const current = {};
+  for (const [key, field] of Object.entries(DAILY_METRICS)) {
+    current[key] = await fetchEntityState(token, haLive.haConfig[field]);
+  }
+  if (current.pv1 === null && current.pv2 === null) return;
+
+  const tz = await getHaTimezone(token);
+  const today = localDateString(tz, new Date());
+  const tracker = loadTracker();
+  const last = tracker.lastValues || {};
+
+  const pv1Reset = last.pv1 != null && last.pv1 > 0.1 && current.pv1 !== null && current.pv1 < last.pv1 * 0.3;
+  const pv2Reset = last.pv2 != null && last.pv2 > 0.1 && current.pv2 !== null && current.pv2 < last.pv2 * 0.3;
+
+  if ((pv1Reset || pv2Reset) && tracker.lastDate) {
+    const log = loadDailyLog();
+    const category = await fetchHistoricalWeatherCategory(tracker.lastDate);
+    log[tracker.lastDate] = {
+      pv1: last.pv1 || 0,
+      pv2: last.pv2 || 0,
+      pvTotal: last.pvTotal || (last.pv1 || 0) + (last.pv2 || 0),
+      chargeToday: last.chargeToday || 0,
+      dischargeToday: last.dischargeToday || 0,
+      gridTodayKwh: last.gridTodayKwh || 0,
+      loadTodayKwh: last.loadTodayKwh || 0,
+      category: category || null,
+    };
+    saveDailyLog(log);
+  }
+
+  const mergedValues = { ...last };
+  Object.keys(DAILY_METRICS).forEach((key) => {
+    if (current[key] !== null) mergedValues[key] = current[key];
+  });
+  saveTracker({ lastValues: mergedValues, lastDate: today });
+}
+
+setInterval(() => {
+  pollDailyCapture().catch((e) => console.error('Daily capture error:', e.message));
+}, 15 * 60 * 1000);
+// Also run once shortly after startup, rather than waiting a full 15 minutes for the first check.
+setTimeout(() => pollDailyCapture().catch((e) => console.error('Daily capture error:', e.message)), 10000);
+
+// --- Battery temperature history ---
+// Tracks each day's peak battery temperature, the time it occurred, and a snapshot of what
+// solar/load/charge looked like at that exact moment - not just the peak temperature alone,
+// since "what was happening when it got hot" is the actually useful question. Piggybacks on
+// the same 15-min cycle and day-boundary logic as the capture above, rather than a separate
+// poll timer.
+const TEMP_TRACKER_FILE = '/data/battery-temp-tracker.json';
+const TEMP_HISTORY_FILE = '/data/battery-temp-history.json';
+
+function loadTempTracker() {
+  try {
+    return JSON.parse(fs.readFileSync(TEMP_TRACKER_FILE, 'utf8'));
+  } catch (e) {
+    return { date: null, peakTempC: null, peakTime: null, pvAtPeak: null, loadAtPeak: null, chargeAtPeak: null };
+  }
+}
+function saveTempTracker(data) {
+  fs.mkdirSync(path.dirname(TEMP_TRACKER_FILE), { recursive: true });
+  fs.writeFileSync(TEMP_TRACKER_FILE, JSON.stringify(data));
+}
+function loadTempHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(TEMP_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+function saveTempHistory(data) {
+  fs.mkdirSync(path.dirname(TEMP_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(TEMP_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/battery-temp-history', (req, res) => {
+  // Today's own peak-so-far, separate from the committed history below - that history only
+  // ever gets today's entry once tomorrow starts, which is correct for an accurate daily
+  // record but too slow for someone who just wants to glance at today's reading right now.
+  const tracker = loadTempTracker();
+  res.json({ history: loadTempHistory(), today: tracker.peakTempC !== null ? tracker : null });
+});
+
+async function sampleBatteryTemp() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const temp = await fetchEntityState(token, haLive.haConfig.batteryTemperature);
+  if (temp === null) return;
+
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvTotalDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const load = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const charge = await fetchEntityState(token, haLive.haConfig.batteryChargePower);
+  const pvTotal = pvTotalDirect !== null ? pvTotalDirect : (pv1 || 0) + (pv2 || 0);
+
+  const tz = await getHaTimezone(token);
+  const now = new Date();
+  const today = localDateString(tz, now);
+  const nowTime = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
+
+  const tracker = loadTempTracker();
+
+  if (tracker.date !== today) {
+    // Day rolled over - commit yesterday's peak (if we actually had one) before starting fresh.
+    if (tracker.date && tracker.peakTempC !== null) {
+      const history = loadTempHistory();
+      history[tracker.date] = {
+        peakTempC: tracker.peakTempC,
+        peakTime: tracker.peakTime,
+        pvAtPeak: tracker.pvAtPeak,
+        loadAtPeak: tracker.loadAtPeak,
+        chargeAtPeak: tracker.chargeAtPeak,
+      };
+      saveTempHistory(history);
+    }
+    saveTempTracker({ date: today, peakTempC: temp, peakTime: nowTime, pvAtPeak: pvTotal, loadAtPeak: load, chargeAtPeak: charge });
+    return;
+  }
+
+  if (tracker.peakTempC === null || temp > tracker.peakTempC) {
+    saveTempTracker({ date: today, peakTempC: temp, peakTime: nowTime, pvAtPeak: pvTotal, loadAtPeak: load, chargeAtPeak: charge });
+  }
+}
+
+setInterval(() => {
+  sampleBatteryTemp().catch((e) => console.error('Battery temp sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleBatteryTemp().catch((e) => console.error('Battery temp sample error:', e.message)), 16000);
+
+// --- Daily usage + wasted-solar tracking (same day-rollover approach as the battery temp
+// tracker above, but accumulating two running totals over the day instead of tracking a peak) ---
+const DAILY_USAGE_TRACKER_FILE = '/data/daily-usage-tracker.json';
+const DAILY_USAGE_HISTORY_FILE = '/data/daily-usage-history.json';
+const round2 = (n) => Math.round(n * 100) / 100;
+
+function loadDailyUsageTracker() {
+  try {
+    return JSON.parse(fs.readFileSync(DAILY_USAGE_TRACKER_FILE, 'utf8'));
+  } catch (e) {
+    return { date: null, loadKwh: 0, wastedKwh: 0, lastSampleTime: null };
+  }
+}
+function saveDailyUsageTracker(data) {
+  fs.mkdirSync(path.dirname(DAILY_USAGE_TRACKER_FILE), { recursive: true });
+  fs.writeFileSync(DAILY_USAGE_TRACKER_FILE, JSON.stringify(data));
+}
+function loadDailyUsageHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(DAILY_USAGE_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+function saveDailyUsageHistory(data) {
+  fs.mkdirSync(path.dirname(DAILY_USAGE_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(DAILY_USAGE_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/daily-usage', (req, res) => {
+  // Today's running totals alongside the committed history, same pattern as the temp tracker -
+  // otherwise "today's usage" would only ever show once tomorrow starts.
+  const tracker = loadDailyUsageTracker();
+  res.json({ history: loadDailyUsageHistory(), today: tracker.date ? tracker : null });
+});
+
+// A gap larger than this between samples is treated as a restart or HA outage rather than
+// continuous draw - without this guard, a multi-hour gap would get integrated as if power was
+// drawn at the last-seen wattage the whole time, wildly overstating the day's total.
+const MAX_USAGE_SAMPLE_GAP_HOURS = 0.5;
+
+async function sampleDailyUsage() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive, settings;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+    settings = JSON.parse(store['system-settings'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvTotalDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const load = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const soc = await fetchEntityState(token, haLive.haConfig.batterySoc);
+  if (load === null) return;
+  const pvTotal = pvTotalDirect !== null ? pvTotalDirect : (pv1 || 0) + (pv2 || 0);
+
+  const fullThresholdPct = settings.batteryFullThresholdPct != null ? settings.batteryFullThresholdPct : 97;
+  const excessWatts = pvTotal - load;
+  const batteryFull = soc !== null && soc >= fullThresholdPct;
+
+  const tz = await getHaTimezone(token);
+  const now = new Date();
+  const today = localDateString(tz, now);
+
+  const tracker = loadDailyUsageTracker();
+
+  if (tracker.date !== today) {
+    // Day rolled over - commit yesterday's totals (if we actually had any samples) before
+    // starting fresh for today.
+    if (tracker.date && tracker.lastSampleTime) {
+      const history = loadDailyUsageHistory();
+      history[tracker.date] = { loadKwh: round2(tracker.loadKwh), wastedKwh: round2(tracker.wastedKwh) };
+      saveDailyUsageHistory(history);
+    }
+    saveDailyUsageTracker({ date: today, loadKwh: 0, wastedKwh: 0, lastSampleTime: now.toISOString() });
+    return;
+  }
+
+  const hoursElapsed = tracker.lastSampleTime ? (now - new Date(tracker.lastSampleTime)) / 3600000 : 0;
+  if (hoursElapsed <= 0 || hoursElapsed > MAX_USAGE_SAMPLE_GAP_HOURS) {
+    // First sample of the day, or too large a gap to integrate safely - just mark the time and
+    // resume accumulating from the next sample.
+    saveDailyUsageTracker({ ...tracker, lastSampleTime: now.toISOString() });
+    return;
+  }
+
+  const loadKwh = tracker.loadKwh + (load * hoursElapsed) / 1000;
+  const wastedKwh = tracker.wastedKwh + (batteryFull && excessWatts > 0 ? (excessWatts * hoursElapsed) / 1000 : 0);
+  saveDailyUsageTracker({ date: today, loadKwh, wastedKwh, lastSampleTime: now.toISOString() });
+}
+
+setInterval(() => {
+  sampleDailyUsage().catch((e) => console.error('Daily usage sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleDailyUsage().catch((e) => console.error('Daily usage sample error:', e.message)), 18000);
+
+// --- Hourly usage pattern (piggybacks on the same 15-min cycle above - no reason for a
+// separate poll timer just for this) ---
+// Builds the same "typical load by hour of day" picture the old daily-XLS-import usage
+// profile gave, but continuously and automatically, from live instantaneous wattage rather
+// than a manual file. Reuses the SAME entity IDs the frontend already polls for live
+// display (loadPower, pv1Power, pv2Power, pvTotalPower) - no new config fields needed.
+const HOURLY_USAGE_FILE = '/data/hourly-usage.json';
+
+function loadHourlyUsage() {
+  try {
+    return JSON.parse(fs.readFileSync(HOURLY_USAGE_FILE, 'utf8'));
+  } catch (e) {
+    return { hourlyWattSum: new Array(24).fill(0), hourlyWattCount: new Array(24).fill(0), hourlyPvSum: new Array(24).fill(0) };
+  }
+}
+function saveHourlyUsage(data) {
+  fs.mkdirSync(path.dirname(HOURLY_USAGE_FILE), { recursive: true });
+  fs.writeFileSync(HOURLY_USAGE_FILE, JSON.stringify(data));
+}
+
+app.get('/api/hourly-usage', (req, res) => {
+  res.json(loadHourlyUsage());
+});
+
+async function sampleHourlyUsage() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const load = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const pv = pvDirect !== null ? pvDirect : (pv1 || 0) + (pv2 || 0);
+  if (load === null) return;
+
+  const tz = await getHaTimezone(token);
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hour12: false }).format(new Date()));
+  const data = loadHourlyUsage();
+  data.hourlyWattSum[hour] += load;
+  data.hourlyWattCount[hour] += 1;
+  data.hourlyPvSum[hour] += pv;
+  saveHourlyUsage(data);
+}
+
+setInterval(() => {
+  sampleHourlyUsage().catch((e) => console.error('Hourly usage sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleHourlyUsage().catch((e) => console.error('Hourly usage sample error:', e.message)), 12000);
+
+// Exposes the raw captured log - the frontend reshapes this into whichever of its own
+// structures (per-string monthly chart, generation history, battery cycle log) needs it.
+app.get('/api/daily-capture-log', (req, res) => {
+  res.json(loadDailyLog());
+});
+
+// --- Automation rules engine ---
+// Nothing here is hardcoded - every threshold, entity, colour and duration comes from rules the
+// user defines in the frontend and saves to storage. This file only knows HOW to evaluate and
+// act on whatever rules exist, never WHAT the rules should be - so this is safe for anyone else
+// reusing this code with entirely different devices and thresholds.
+const AUTOMATION_STATE_FILE = '/data/automation-state.json';
+
+function loadAutomationState() {
+  try {
+    return JSON.parse(fs.readFileSync(AUTOMATION_STATE_FILE, 'utf8'));
+  } catch (e) {
+    return {};
+  }
+}
+function saveAutomationState(state) {
+  fs.mkdirSync(path.dirname(AUTOMATION_STATE_FILE), { recursive: true });
+  fs.writeFileSync(AUTOMATION_STATE_FILE, JSON.stringify(state));
+}
+
+// --- Per-appliance daily energy tracking ---
+// Same pattern already proven for PV/battery daily capture (sample periodically, accumulate,
+// reset at local midnight) - just applied to whichever appliance's own power sensor is linked,
+// rather than the inverter's own entities. This is what makes "shut off after 3kWh today"
+// possible at all, since most Sonoff-style plugs only expose instantaneous watts, not their
+// own running daily total.
+const APPLIANCE_ENERGY_FILE = '/data/appliance-daily-energy.json';
+
+function loadApplianceEnergy() {
+  try {
+    return JSON.parse(fs.readFileSync(APPLIANCE_ENERGY_FILE, 'utf8'));
+  } catch (e) {
+    return {}; // { [applianceKey]: { date, kwh, lastSampleAt } }
+  }
+}
+function saveApplianceEnergy(data) {
+  fs.mkdirSync(path.dirname(APPLIANCE_ENERGY_FILE), { recursive: true });
+  fs.writeFileSync(APPLIANCE_ENERGY_FILE, JSON.stringify(data));
+}
+
+async function sampleApplianceEnergy() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let appliances;
+  try {
+    appliances = JSON.parse(store['appliance-estimates'] || '{}');
+  } catch (e) {
+    return;
+  }
+  const entries = Object.entries(appliances).filter(([, a]) => a.powerEntity);
+  if (entries.length === 0) return;
+
+  const tz = await getHaTimezone(token);
+  const today = localDateString(tz, new Date());
+  const energy = loadApplianceEnergy();
+  const now = Date.now();
+
+  for (const [key, appliance] of entries) {
+    const watts = await fetchEntityState(token, appliance.powerEntity);
+    if (watts === null) continue;
+    const prev = energy[key];
+    // Day rolled over (or first-ever sample) - start fresh rather than carry yesterday's total.
+    if (!prev || prev.date !== today) {
+      energy[key] = { date: today, kwh: 0, lastSampleAt: now };
+      continue; // first sample of the day establishes the baseline timestamp, not yet energy
+    }
+    // Trapezoidal-ish: treat this sample's wattage as held constant since the last sample,
+    // integrated over the elapsed time - reasonable given ~15 min between samples.
+    const hoursElapsed = (now - prev.lastSampleAt) / 3600000;
+    const addedKwh = (watts / 1000) * hoursElapsed;
+    energy[key] = { date: today, kwh: prev.kwh + Math.max(0, addedKwh), lastSampleAt: now };
+  }
+  saveApplianceEnergy(energy);
+}
+
+app.get('/api/appliance-daily-energy', (req, res) => {
+  res.json(loadApplianceEnergy());
+});
+
+setInterval(() => {
+  sampleApplianceEnergy().catch((e) => console.error('Appliance energy sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleApplianceEnergy().catch((e) => console.error('Appliance energy sample error:', e.message)), 14000);
+
+// Opt-in per rule (rule.notifyOnTrigger), not global - some automations are minor enough that
+// a notification every time would just be noise. Reuses the same notify-service the grid-loss
+// feature already uses, so there's one place the user configures "where do notifications go."
+async function sendAutomationNotification(token, store, message) {
+  const notifyService = store['notify-service'];
+  if (!notifyService) return;
+  await callHaService(token, 'notify', notifyService, undefined, { message, title: 'Power Dashboard' });
+}
+
+async function callHaService(token, domain, service, entityIds, data) {
+  try {
+    await fetch(`http://supervisor/core/api/services/${domain}/${service}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity_id: entityIds, ...(data || {}) }),
+    });
+  } catch (e) {
+    console.error(`Service call failed (${domain}.${service}):`, e.message);
+  }
+}
+
+function evaluateTrigger(rule, liveValues) {
+  switch (rule.triggerType) {
+    case 'batteryBelow':
+      return liveValues.soc !== null && liveValues.soc < rule.triggerValue;
+    case 'batteryAbove':
+      return liveValues.soc !== null && liveValues.soc > rule.triggerValue;
+    case 'excessPowerAbove':
+      return liveValues.excessWatts !== null && liveValues.excessWatts > rule.triggerValue;
+    case 'excessPowerBelow':
+      return liveValues.excessWatts !== null && liveValues.excessWatts < rule.triggerValue;
+    default:
+      return false;
+  }
+}
+
+// Checks every rule's trigger every 60s and acts only on a false->true edge (not every single
+// poll while the condition holds) - this respects a manual override: if someone turns a switch
+// back off by hand while the condition is still nominally true, the automation won't immediately
+// fight them until the condition actually cycles false then true again.
+async function evaluateAutomationRules() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive, rulesConfig;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+    rulesConfig = JSON.parse(store['automation-rules'] || '{"rules":[]}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const rules = rulesConfig.rules || [];
+  if (rules.length === 0) return;
+
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvTotalDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const load = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const soc = await fetchEntityState(token, haLive.haConfig.batterySoc);
+  const pvTotal = pvTotalDirect !== null ? pvTotalDirect : (pv1 || 0) + (pv2 || 0);
+  const excessWatts = load !== null ? pvTotal - load : null;
+  const liveValues = { soc, excessWatts };
+
+  const automationState = loadAutomationState();
+
+  for (const rule of rules) {
+    if (!rule.enabled || rule.triggerType === 'applianceEnergyCap') continue;
+    const wasTriggered = automationState[rule.id] ? automationState[rule.id].lastTriggerState : false;
+    const isTriggered = evaluateTrigger(rule, liveValues);
+    const risingEdge = isTriggered && !wasTriggered;
+
+    if (risingEdge && rule.targetEntities && rule.targetEntities.length > 0) {
+      if (rule.action === 'turnOn') {
+        const domain = rule.targetEntities[0].split('.')[0];
+        await callHaService(token, domain, 'turn_on', rule.targetEntities);
+        if (rule.notifyOnTrigger) await sendAutomationNotification(token, store, `"${rule.name}" turned on.`);
+      } else if (rule.action === 'turnOff') {
+        const domain = rule.targetEntities[0].split('.')[0];
+        await callHaService(token, domain, 'turn_off', rule.targetEntities);
+        if (rule.notifyOnTrigger) await sendAutomationNotification(token, store, `"${rule.name}" turned off.`);
+      } else if (rule.action === 'lightWarning') {
+        automationState[rule.id] = {
+          ...automationState[rule.id],
+          warningActive: true,
+          warningStartedAt: Date.now(),
+        };
+      }
+    }
+
+    // A light warning in progress gets cancelled if the condition recovers before its duration
+    // is up - e.g. battery climbed back above the threshold - rather than finishing anyway.
+    if (!isTriggered && automationState[rule.id] && automationState[rule.id].warningActive) {
+      automationState[rule.id].warningActive = false;
+      await callHaService(token, 'light', 'turn_off', rule.targetEntities);
+    }
+
+    automationState[rule.id] = { ...automationState[rule.id], lastTriggerState: isTriggered };
+  }
+
+  saveAutomationState(automationState);
+}
+
+// Separate, faster loop just for actively-warning lights - alternates between the two
+// configured colours every few seconds so it actually reads as "flashing," then turns the
+// lights off once the user-configured duration has elapsed.
+async function runLightWarningFlashes() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let rulesConfig;
+  try {
+    rulesConfig = JSON.parse(store['automation-rules'] || '{"rules":[]}');
+  } catch (e) {
+    return;
+  }
+  const rules = rulesConfig.rules || [];
+  const automationState = loadAutomationState();
+  let changed = false;
+
+  for (const rule of rules) {
+    if (rule.action !== 'lightWarning') continue;
+    const ruleState = automationState[rule.id];
+    if (!ruleState || !ruleState.warningActive) continue;
+    if (!rule.targetEntities || rule.targetEntities.length === 0) continue;
+
+    const elapsedMin = (Date.now() - ruleState.warningStartedAt) / 60000;
+    const durationMin = rule.warningDurationMin || 5;
+
+    if (elapsedMin >= durationMin) {
+      await callHaService(token, 'light', 'turn_off', rule.targetEntities);
+      automationState[rule.id] = { ...ruleState, warningActive: false };
+      changed = true;
+      continue;
+    }
+
+    const flashOn = Math.floor(Date.now() / 3000) % 2 === 0;
+    const color = flashOn ? (rule.warningColorA || [255, 0, 0]) : (rule.warningColorB || [0, 255, 0]);
+    await callHaService(token, 'light', 'turn_on', rule.targetEntities, { rgb_color: color });
+  }
+
+  if (changed) saveAutomationState(automationState);
+}
+
+// --- EskomSePush (load shedding schedule, South Africa) ---
+// API v3 confirmed against current developer docs before building this (v2 was retired
+// 1 September 2026). Free tier is quota-limited (~50 calls/day, and an area fetch costs 2
+// calls per their own docs) - so this polls infrequently and caches, rather than hitting the
+// API on every page load. The token itself stays server-side, same boundary as the HA token.
+const ESKOM_BASE = 'https://developer.sepush.co.za/business/3.0';
+const ESKOM_CACHE_FILE = '/data/eskom-cache.json';
+
+function loadEskomCache() {
+  try {
+    return JSON.parse(fs.readFileSync(ESKOM_CACHE_FILE, 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+function saveEskomCache(data) {
+  fs.mkdirSync(path.dirname(ESKOM_CACHE_FILE), { recursive: true });
+  fs.writeFileSync(ESKOM_CACHE_FILE, JSON.stringify(data));
+}
+
+// Search is user-initiated (setup only), so it's a direct passthrough rather than cached.
+app.get('/api/eskom/search', async (req, res) => {
+  const store = loadStore();
+  const token = store['eskom-token'];
+  if (!token) return res.status(400).json({ error: 'No EskomSePush token configured yet.' });
+  try {
+    const r = await fetch(`${ESKOM_BASE}/areas_search?text=${encodeURIComponent(req.query.text || '')}`, {
+      headers: { token },
+    });
+    const data = await r.json();
+    if (!r.ok) return res.status(r.status).json({ error: data.error || `EskomSePush returned ${r.status}` });
+    res.json(data);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Returns the cached status (never triggers a live call) - fast, and never burns quota just
+// because someone has the dashboard open.
+app.get('/api/eskom/status', (req, res) => {
+  res.json(loadEskomCache() || { fetched: null });
+});
+
+async function pollEskomSchedule() {
+  const store = loadStore();
+  const token = store['eskom-token'];
+  const areaId = store['eskom-area-id'];
+  if (!token || !areaId) return;
+  try {
+    const r = await fetch(`${ESKOM_BASE}/area?id=${encodeURIComponent(areaId)}`, {
+      headers: { token },
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      saveEskomCache({ fetched: new Date().toISOString(), error: data.error || `EskomSePush returned ${r.status}` });
+      return;
+    }
+    saveEskomCache({ fetched: new Date().toISOString(), events: data.events || [], info: data.info || null, error: null });
+  } catch (e) {
+    saveEskomCache({ fetched: new Date().toISOString(), error: e.message });
+  }
+}
+
+// Every 2 hours - 12 fetches/day at ~2 credits each keeps comfortably inside the free tier's
+// daily allowance even accounting for setup-time area searches using some quota too.
+setInterval(() => {
+  pollEskomSchedule().catch((e) => console.error('EskomSePush poll error:', e.message));
+}, 2 * 60 * 60 * 1000);
+setTimeout(() => pollEskomSchedule().catch((e) => console.error('EskomSePush poll error:', e.message)), 15000);
+
+// --- Grid-loss notification (reactive, not polled - EskomSePush's own docs flag the
+// topics_nearby endpoint as expensive, 5 credits, "doesn't need to be called often") ---
+// Checks grid_connected on the SAME 60s cycle as automation rules (one shared poll, not a
+// second one), and only reaches out to EskomSePush on the actual false edge - i.e. once per
+// outage, not continuously. Always notifies on the grid loss itself (that's the important
+// part); community reports just enrich the message with "is this just me" context when
+// available, rather than being a gate that could suppress the one notification that matters.
+const GRID_STATE_FILE = '/data/grid-state.json';
+
+function loadGridState() {
+  try {
+    return JSON.parse(fs.readFileSync(GRID_STATE_FILE, 'utf8'));
+  } catch (e) {
+    return { lastConnected: null };
+  }
+}
+function saveGridState(state) {
+  fs.mkdirSync(path.dirname(GRID_STATE_FILE), { recursive: true });
+  fs.writeFileSync(GRID_STATE_FILE, JSON.stringify(state));
+}
+
+async function checkGridLoss() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig || !haLive.haConfig.gridConnected) return;
+
+  // fetchEntityState only parses numbers - grid_connected is "on"/"off", so read it directly.
+  let connected = null;
+  try {
+    const raw = await fetch(`http://supervisor/core/api/states/${haLive.haConfig.gridConnected}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (raw.ok) {
+      const data = await raw.json();
+      connected = data.state === 'on';
+    }
+  } catch (e) {
+    return;
+  }
+  if (connected === null) return;
+
+  const gridState = loadGridState();
+  const wasConnected = gridState.lastConnected;
+  const justLost = wasConnected === true && connected === false;
+  saveGridState({ lastConnected: connected });
+  if (!justLost) return;
+
+  // Grid just dropped - check for nearby community reports once, to enrich the message.
+  let communityNote = '';
+  const eskomToken = store['eskom-token'];
+  if (eskomToken) {
+    try {
+      const resp = await fetch(`${ESKOM_BASE}/topics_nearby?lat=${LAT}&long=${LON}`, { headers: { token: eskomToken } });
+      if (resp.ok) {
+        const data = await resp.json();
+        const topics = data.topics || [];
+        const recentPowerReports = topics.filter((t) => {
+          const ageMin = (Date.now() - new Date(t.timestamp).getTime()) / 60000;
+          return ageMin < 60 && /power|electric|eskom|outage/i.test(t.category || t.body || '');
+        });
+        communityNote = recentPowerReports.length > 0
+          ? ` ${recentPowerReports.length} nearby report(s) suggest this isn't just you.`
+          : ' No matching nearby reports yet - could be local to your property.';
+      }
+    } catch (e) {
+      // Community check failing is not a reason to skip the notification itself.
+    }
+  }
+
+  const notifyService = store['notify-service'];
+  if (notifyService) {
+    await callHaService(token, 'notify', notifyService, undefined, {
+      message: `Grid power has dropped.${communityNote}`,
+      title: 'Power Dashboard: grid lost',
+    });
+  }
+}
+
+app.get('/api/ha/notify-services', async (req, res) => {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return res.status(500).json({ error: 'SUPERVISOR_TOKEN not set.' });
+  try {
+    const r = await fetch('http://supervisor/core/api/services', { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) return res.status(r.status).json({ error: `HA returned ${r.status}` });
+    const all = await r.json();
+    const notifyDomain = all.find((d) => d.domain === 'notify');
+    const services = notifyDomain ? Object.keys(notifyDomain.services) : [];
+    res.json({ services });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Appliance daily-energy-cap rules, with a solar-excess override and a hard battery-safety
+// floor. Priority order, evaluated fresh each cycle (not purely edge-triggered, since this
+// needs to be able to flip back ON again once excess solar reappears, not just fire once):
+//   1. Battery below the safety floor -> force off, no exceptions. Protects the battery
+//      regardless of what the cap/excess state says.
+//   2. Under the daily cap -> leave it alone entirely; this rule only ever acts as a ceiling,
+//      never turns anything on by itself.
+//   3. At/over the cap: genuine excess solar right now -> allow it to stay on (the whole point
+//      of the override - using surplus that would otherwise go unused).
+//   4. At/over the cap, no meaningful excess -> force off.
+// Only calls the HA service when the DECISION actually changes from last cycle, not every
+// time, to avoid repeatedly calling turn_on/turn_off on something already in that state.
+async function evaluateApplianceCapRules() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive, rulesConfig;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+    rulesConfig = JSON.parse(store['automation-rules'] || '{"rules":[]}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const rules = (rulesConfig.rules || []).filter((r) => r.enabled && r.triggerType === 'applianceEnergyCap');
+  if (rules.length === 0) return;
+
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvTotalDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const load = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const soc = await fetchEntityState(token, haLive.haConfig.batterySoc);
+  const pvTotal = pvTotalDirect !== null ? pvTotalDirect : (pv1 || 0) + (pv2 || 0);
+  const excessWatts = load !== null ? pvTotal - load : null;
+
+  const energy = loadApplianceEnergy();
+  const automationState = loadAutomationState();
+
+  for (const rule of rules) {
+    if (!rule.targetEntities || rule.targetEntities.length === 0 || !rule.applianceKey) continue;
+    const applianceEnergy = energy[rule.applianceKey];
+    const todayKwh = applianceEnergy ? applianceEnergy.kwh : 0;
+
+    let desiredOff = false;
+    if (soc !== null && soc < (rule.batterySafetyFloorPct || 0)) {
+      desiredOff = true;
+    } else if (todayKwh >= (rule.dailyCapKwh || Infinity)) {
+      const hasExcess = excessWatts !== null && excessWatts >= (rule.excessOverrideWatts || 0);
+      desiredOff = !hasExcess;
+    } else {
+      // Under cap and battery fine - this rule has no opinion right now. Clear any leftover
+      // decision from a previous day so that later today, if it DOES cross the cap, that's
+      // treated as a fresh transition - otherwise a cap-crossing that matches yesterday's
+      // last recorded decision would be silently skipped as "no change."
+      delete automationState[`applianceCap_${rule.id}`];
+      continue;
+    }
+
+    const key = `applianceCap_${rule.id}`;
+    const lastDecision = automationState[key] ? automationState[key].lastDecision : null;
+    const decision = desiredOff ? 'off' : 'on';
+    if (decision !== lastDecision) {
+      const domain = rule.targetEntities[0].split('.')[0];
+      await callHaService(token, domain, desiredOff ? 'turn_off' : 'turn_on', rule.targetEntities);
+      if (rule.notifyOnTrigger) await sendAutomationNotification(token, store, `"${rule.name}" turned ${decision}.`);
+      automationState[key] = { lastDecision: decision };
+    }
+  }
+  saveAutomationState(automationState);
+}
+
+// Battery-gated excess-power switching: needs battery above a threshold AND genuine excess to
+// turn on, but once running, drops out purely on excess falling short - "regardless of battery
+// percentage" is the whole point here, confirmed by simulation before trusting it (battery
+// gates the START, excess alone governs ongoing on/off, and battery dropping back down at any
+// point still forces off immediately - safety always wins, same precedent as the appliance cap
+// rule above).
+async function evaluateBatteryExcessRules() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive, rulesConfig;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+    rulesConfig = JSON.parse(store['automation-rules'] || '{"rules":[]}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const rules = (rulesConfig.rules || []).filter((r) => r.enabled && r.triggerType === 'batteryAndExcess');
+  if (rules.length === 0) return;
+
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvTotalDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const load = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const soc = await fetchEntityState(token, haLive.haConfig.batterySoc);
+  const pvTotal = pvTotalDirect !== null ? pvTotalDirect : (pv1 || 0) + (pv2 || 0);
+  const excessWatts = load !== null ? pvTotal - load : null;
+
+  const tz = await getHaTimezone(token);
+  const nowHHMM = localTimeHHMM(tz, new Date());
+
+  const automationState = loadAutomationState();
+
+  for (const rule of rules) {
+    if (!rule.targetEntities || rule.targetEntities.length === 0) continue;
+
+    let desiredOn;
+    if (soc !== null && soc < (rule.batteryAbovePct || 0)) {
+      desiredOn = false;
+    } else if (excessWatts !== null && excessWatts >= (rule.excessThresholdWatts || 0)) {
+      desiredOn = true;
+    } else {
+      desiredOn = false;
+    }
+    // Earliest-on guard: suppresses turning ON before this time regardless of how good the
+    // numbers look (dawn ramp-up can produce a brief, real-but-fleeting excess reading before
+    // generation is actually sustained) - but never forces an OFF by itself once it's past this
+    // time, and never keeps something on into the next day; it's a floor on when ON can start.
+    if (desiredOn && rule.earliestOnTime && nowHHMM < rule.earliestOnTime) {
+      desiredOn = false;
+    }
+
+    const key = `batteryExcess_${rule.id}`;
+    const lastDecision = automationState[key] ? automationState[key].lastDecision : null;
+    const decision = desiredOn ? 'on' : 'off';
+    if (decision !== lastDecision) {
+      const domain = rule.targetEntities[0].split('.')[0];
+      await callHaService(token, domain, desiredOn ? 'turn_on' : 'turn_off', rule.targetEntities);
+      if (rule.notifyOnTrigger) await sendAutomationNotification(token, store, `"${rule.name}" turned ${decision}.`);
+      automationState[key] = { lastDecision: decision };
+    }
+  }
+  saveAutomationState(automationState);
+}
+
+// Solar-generation threshold notification - its own dedicated feature (same pattern as the
+// grid-loss notification above), not bundled into the generic rules list, since it's a plain
+// "tell me when this happens" rather than something that controls a device. Edge-triggered:
+// fires once per crossing, resets once generation drops back below so a later crossing (e.g.
+// the next clear day) notifies again rather than staying silently "already fired" forever.
+async function checkSolarThreshold() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const thresholdWatts = Number(store['solar-notify-threshold-watts']);
+  if (!thresholdWatts || thresholdWatts <= 0) return; // feature is off unless a threshold is actually set
+
+  const pv1 = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2 = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pvTotalDirect = await fetchEntityState(token, haLive.haConfig.pvTotalPower);
+  const pvTotal = pvTotalDirect !== null ? pvTotalDirect : (pv1 || 0) + (pv2 || 0);
+
+  const automationState = loadAutomationState();
+  const wasAbove = automationState['solarThreshold'] ? automationState['solarThreshold'].wasAbove : false;
+  const isAbove = pvTotal >= thresholdWatts;
+
+  if (isAbove && !wasAbove) {
+    await sendAutomationNotification(token, store, `Solar generation has passed ${Math.round(thresholdWatts / 100) / 10}kW (currently ${Math.round(pvTotal)}W).`);
+  }
+  automationState['solarThreshold'] = { wasAbove: isAbove };
+  saveAutomationState(automationState);
+}
+
+setInterval(() => {
+  evaluateAutomationRules().catch((e) => console.error('Automation rules error:', e.message));
+  checkGridLoss().catch((e) => console.error('Grid loss check error:', e.message));
+  evaluateApplianceCapRules().catch((e) => console.error('Appliance cap rules error:', e.message));
+  evaluateBatteryExcessRules().catch((e) => console.error('Battery+excess rules error:', e.message));
+  checkSolarThreshold().catch((e) => console.error('Solar threshold check error:', e.message));
+}, 60 * 1000);
+setInterval(() => {
+  runLightWarningFlashes().catch((e) => console.error('Light warning flash error:', e.message));
+}, 3 * 1000);
+
+// --- Full data export/import ---
+// Every persisted file this backend actually writes, confirmed by searching the file itself
+// rather than relying on memory of what's been added over time - missing one here would mean
+// a silent, partial backup that looks complete but isn't.
+const ALL_DATA_FILES = [
+  '/data/storage.json',
+  '/data/daily-tracker.json',
+  '/data/daily-capture-log.json',
+  '/data/weather-forecast-cache.json',
+  '/data/battery-temp-tracker.json',
+  '/data/battery-temp-history.json',
+  '/data/daily-usage-tracker.json',
+  '/data/daily-usage-history.json',
+  '/data/hourly-usage.json',
+  '/data/automation-state.json',
+  '/data/appliance-daily-energy.json',
+  '/data/eskom-cache.json',
+  '/data/grid-state.json',
+];
+
+app.get('/api/export-all-data', (req, res) => {
+  const bundle = { exportedAt: new Date().toISOString(), files: {} };
+  for (const filePath of ALL_DATA_FILES) {
+    try {
+      bundle.files[filePath] = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (e) {
+      // Missing file is normal (e.g. a fresh install, or a file added in a later version than
+      // whatever this was exported from) - just omit it rather than fail the whole export.
+    }
+  }
+  res.setHeader('Content-Disposition', `attachment; filename="power-dashboard-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.json(bundle);
+});
+
+app.post('/api/import-all-data', (req, res) => {
+  const bundle = req.body;
+  if (!bundle || typeof bundle.files !== 'object') {
+    return res.status(400).json({ error: 'Not a recognised backup file - expected a {files: {...}} bundle.' });
+  }
+  let restored = 0;
+  for (const filePath of ALL_DATA_FILES) {
+    if (bundle.files[filePath] === undefined) continue; // not in this backup - leave whatever's currently there alone
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, JSON.stringify(bundle.files[filePath]));
+      restored++;
+    } catch (e) {
+      return res.status(500).json({ error: `Failed writing ${filePath}: ${e.message}` });
+    }
+  }
+  res.json({ ok: true, restored, exportedAt: bundle.exportedAt || null });
+});
+
+// --- Serve the built frontend for everything else ---
+const distPath = path.join(__dirname, 'dist');
+app.use(express.static(distPath));
+app.use((req, res) => {
+  res.sendFile(path.join(distPath, 'index.html'));
+});
+
+// Must match ingress_port in config.yaml exactly - a mismatch here is a real, previously-hit
+// bug (502 Bad Gateway: Supervisor connects to the config.yaml port, finds nothing there if
+// this value doesn't match). Don't change one without the other.
+const PORT = 8099;
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Power dashboard server listening on port ${PORT}`);
+});
