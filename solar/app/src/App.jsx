@@ -126,6 +126,8 @@ const DEFAULT_SETTINGS = {
   hideExternalApiCard: false,
   hideDirectLoginCard: false,
   hideDocumentationCard: false,
+  hideEventLogCard: false,
+  hideVoltagePvHistoryCard: false,
   // Extra single-sensor cards - no standard HA naming convention exists for any of these
   // (Tuya pH sensors and network-traffic sensors both use whatever name you gave the device),
   // so each is just a user-picked entity ID rather than something auto-detected.
@@ -472,6 +474,8 @@ const HIDE_TOGGLE_GROUPS = [
       { key: 'hideLimitsCard', label: 'SNA5000 input limits', desc: 'The power/current/voltage bars against the stated inverter specs.' },
       { key: 'hideFaultsCard', label: 'Faults & warnings', desc: 'The active-code card plus last-fault-on-record, if configured.' },
       { key: 'hideClippingCards', label: 'Clipping tracking', desc: "Today's clipping minutes plus the previous-days chart." },
+      { key: 'hideVoltagePvHistoryCard', label: 'Voltage & PV history chart', desc: 'A rolling time series of PV1/PV2 wattage and voltage, not just daily totals.' },
+      { key: 'hideEventLogCard', label: 'Event log', desc: 'Faults/warnings becoming active or clearing, notifications sent, and detected wattage/voltage spikes.' },
     ],
   },
   {
@@ -999,6 +1003,8 @@ export default function PowerDashboard() {
   const [batteryTempHistory, setBatteryTempHistory] = useState({});
   const [dailyUsage, setDailyUsage] = useState({ history: {}, today: null });
   const [clippingData, setClippingData] = useState({ history: {}, today: null });
+  const [eventLog, setEventLog] = useState([]);
+  const [voltagePvHistory, setVoltagePvHistory] = useState([]);
   const [todayTempPeak, setTodayTempPeak] = useState(null);
   const [backupStatus, setBackupStatus] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
@@ -1389,6 +1395,45 @@ export default function PowerDashboard() {
     }
     fetchClippingData();
     const interval = setInterval(fetchClippingData, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Event log (faults/warnings becoming active or clearing, notifications sent, detected
+  // spikes) - same 10-min cadence as the other historical fetches above.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchEventLog() {
+      try {
+        const res = await fetch('api/event-log');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) setEventLog(data || []);
+      } catch (e) {}
+    }
+    fetchEventLog();
+    const interval = setInterval(fetchEventLog, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Voltage/PV rolling time series, same cadence.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchVoltagePvHistory() {
+      try {
+        const res = await fetch('api/voltage-pv-history');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) setVoltagePvHistory(data || []);
+      } catch (e) {}
+    }
+    fetchVoltagePvHistory();
+    const interval = setInterval(fetchVoltagePvHistory, 10 * 60 * 1000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -3418,6 +3463,74 @@ export default function PowerDashboard() {
                 <Bar dataKey="pv2" name="PV2 (min)" fill={C.coral} radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
+          </div>
+        )}
+
+        {voltagePvHistory.length > 1 && !settings.hideVoltagePvHistoryCard && (
+          <div className="card fade-card" style={{ animationDelay: '0.36s' }}>
+            <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Voltage & PV history</div>
+            <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
+              A rolling sample every 15 minutes (roughly the last {Math.round(voltagePvHistory.length / 96)} days), not just a daily
+              total - for spotting a trend or an odd dip that a single day's summary would hide.
+            </div>
+            <div style={{ fontSize: 11, color: C.textFaint, marginBottom: 4 }}>Power (W)</div>
+            <ResponsiveContainer width="100%" height={160}>
+              <AreaChart data={voltagePvHistory.map((s) => ({ time: s.time, pv1: s.pv1Power, pv2: s.pv2Power }))}>
+                <XAxis dataKey="time" tick={{ fontSize: 9, fill: C.textFaint }} tickFormatter={(t) => t.slice(5, 16).replace('T', ' ')} minTickGap={40} />
+                <YAxis tick={{ fontSize: 10, fill: C.textFaint }} width={40} />
+                <Tooltip
+                  contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }}
+                  labelStyle={{ color: C.textPrimary }}
+                  labelFormatter={(t) => t.slice(0, 16).replace('T', ' ')}
+                />
+                <Area type="monotone" dataKey="pv1" name="PV1" stroke={C.amber} fill={C.amber} fillOpacity={0.15} />
+                <Area type="monotone" dataKey="pv2" name="PV2" stroke={C.coral} fill={C.coral} fillOpacity={0.15} />
+              </AreaChart>
+            </ResponsiveContainer>
+            <div style={{ fontSize: 11, color: C.textFaint, marginBottom: 4, marginTop: 10 }}>Voltage (V)</div>
+            <ResponsiveContainer width="100%" height={160}>
+              <AreaChart data={voltagePvHistory.map((s) => ({ time: s.time, pv1v: s.pv1Voltage, pv2v: s.pv2Voltage }))}>
+                <XAxis dataKey="time" tick={{ fontSize: 9, fill: C.textFaint }} tickFormatter={(t) => t.slice(5, 16).replace('T', ' ')} minTickGap={40} />
+                <YAxis tick={{ fontSize: 10, fill: C.textFaint }} width={40} />
+                <Tooltip
+                  contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }}
+                  labelStyle={{ color: C.textPrimary }}
+                  labelFormatter={(t) => t.slice(0, 16).replace('T', ' ')}
+                />
+                <Area type="monotone" dataKey="pv1v" name="PV1 V" stroke={C.teal} fill={C.teal} fillOpacity={0.15} />
+                <Area type="monotone" dataKey="pv2v" name="PV2 V" stroke={C.textPrimary} fill={C.textPrimary} fillOpacity={0.1} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {eventLog.length > 0 && !settings.hideEventLogCard && (
+          <div className="card fade-card" style={{ animationDelay: '0.37s' }}>
+            <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Event log</div>
+            <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
+              Faults and warnings becoming active or clearing, every notification actually sent, and detected wattage/voltage
+              spikes - most recent first, showing up to the last 100.
+            </div>
+            <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+              {eventLog.slice().reverse().slice(0, 100).map((ev, i) => {
+                const color = ev.type === 'fault' ? C.coral : ev.type === 'warning' ? C.amber : ev.type === 'spike' ? C.teal : C.textSecondary;
+                const label =
+                  ev.type === 'fault' || ev.type === 'warning' ? `${ev.code} ${ev.state === 'active' ? 'became active' : 'cleared'}: ${ev.description}` :
+                  ev.type === 'spike' ? `${ev.string} jumped ${ev.direction === 'up' ? 'up' : 'down'} from ${ev.from}W to ${ev.to}W` :
+                  ev.message;
+                return (
+                  <div key={i} style={{ padding: '8px 0', borderTop: i > 0 ? `1px solid ${C.border}` : 'none' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontSize: 10, color, fontWeight: 700, textTransform: 'uppercase' }}>{ev.type}</span>
+                      <span style={{ fontSize: 10, color: C.textFaint, fontFamily: "'JetBrains Mono', monospace" }}>
+                        {new Date(ev.time).toLocaleString()}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, color: C.textPrimary, marginTop: 2 }}>{label}</div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
         </>)}

@@ -994,6 +994,78 @@ setInterval(() => {
 }, 15 * 60 * 1000);
 setTimeout(() => sampleClipping().catch((e) => console.error('Clipping sample error:', e.message)), 19000);
 
+// --- Voltage/PV history + spike detection ---
+// A rolling time series (not a daily aggregate like the trackers above) so PV1/PV2 wattage and
+// voltage can actually be charted over time, not just summarized per day. Capped by sample
+// count, not age directly, but at the 15-minute cadence this runs on, the cap below works out to
+// a bit over 7 days - old samples roll off the front as new ones are appended.
+const VOLTAGE_PV_HISTORY_FILE = '/data/voltage-pv-history.json';
+const VOLTAGE_PV_HISTORY_MAX_SAMPLES = 700;
+// A spike needs to clear both a percentage AND an absolute-watts bar - percentage alone would
+// flag normal fluctuation at low wattage (10W to 20W is a 100% jump but means nothing), and
+// absolute watts alone would flag normal daily ramp-up at high wattage.
+const SPIKE_PCT_THRESHOLD = 0.5;
+const SPIKE_ABS_WATTS_THRESHOLD = 1000;
+
+function loadVoltagePvHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(VOLTAGE_PV_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return [];
+  }
+}
+function saveVoltagePvHistory(data) {
+  fs.mkdirSync(path.dirname(VOLTAGE_PV_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(VOLTAGE_PV_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/voltage-pv-history', (req, res) => {
+  res.json(loadVoltagePvHistory());
+});
+
+function checkSpike(label, previous, current) {
+  if (previous == null || current == null) return null;
+  const delta = Math.abs(current - previous);
+  if (delta < SPIKE_ABS_WATTS_THRESHOLD) return null;
+  if (delta < previous * SPIKE_PCT_THRESHOLD) return null;
+  return { string: label, from: Math.round(previous), to: Math.round(current), direction: current > previous ? 'up' : 'down' };
+}
+
+async function sampleVoltagePvHistory() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+
+  const pv1Power = await fetchEntityState(token, haLive.haConfig.pv1Power);
+  const pv2Power = await fetchEntityState(token, haLive.haConfig.pv2Power);
+  const pv1Voltage = await fetchEntityState(token, haLive.haConfig.pv1Voltage);
+  const pv2Voltage = await fetchEntityState(token, haLive.haConfig.pv2Voltage);
+
+  const history = loadVoltagePvHistory();
+  const previous = history.length > 0 ? history[history.length - 1] : null;
+
+  const pv1Spike = previous ? checkSpike('PV1', previous.pv1Power, pv1Power) : null;
+  const pv2Spike = previous ? checkSpike('PV2', previous.pv2Power, pv2Power) : null;
+  if (pv1Spike) logEvent('spike', pv1Spike);
+  if (pv2Spike) logEvent('spike', pv2Spike);
+
+  history.push({ time: new Date().toISOString(), pv1Power, pv2Power, pv1Voltage, pv2Voltage });
+  const trimmed = history.length > VOLTAGE_PV_HISTORY_MAX_SAMPLES ? history.slice(history.length - VOLTAGE_PV_HISTORY_MAX_SAMPLES) : history;
+  saveVoltagePvHistory(trimmed);
+}
+
+setInterval(() => {
+  sampleVoltagePvHistory().catch((e) => console.error('Voltage/PV history sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleVoltagePvHistory().catch((e) => console.error('Voltage/PV history sample error:', e.message)), 20000);
+
 // --- Hourly usage pattern (piggybacks on the same 15-min cycle above - no reason for a
 // separate poll timer just for this) ---
 // Builds the same "typical load by hour of day" picture the old daily-XLS-import usage
@@ -1144,7 +1216,35 @@ setTimeout(() => sampleApplianceEnergy().catch((e) => console.error('Appliance e
 // Opt-in per rule (rule.notifyOnTrigger), not global - some automations are minor enough that
 // a notification every time would just be noise. Reuses the same notify-service the grid-loss
 // feature already uses, so there's one place the user configures "where do notifications go."
+// --- Event log ---
+// A single, shared timestamped log of things worth looking back on - fault/warning state
+// changes (both becoming active and clearing), every notification actually sent, and detected
+// wattage/voltage spikes. Capped by count rather than kept forever, so this can't grow
+// unbounded; oldest entries drop off once the cap is hit.
+const EVENT_LOG_FILE = '/data/event-log.json';
+const EVENT_LOG_MAX_ENTRIES = 500;
+
+function loadEventLog() {
+  try {
+    return JSON.parse(fs.readFileSync(EVENT_LOG_FILE, 'utf8'));
+  } catch (e) {
+    return [];
+  }
+}
+function logEvent(type, data) {
+  const log = loadEventLog();
+  log.push({ time: new Date().toISOString(), type, ...data });
+  const trimmed = log.length > EVENT_LOG_MAX_ENTRIES ? log.slice(log.length - EVENT_LOG_MAX_ENTRIES) : log;
+  fs.mkdirSync(path.dirname(EVENT_LOG_FILE), { recursive: true });
+  fs.writeFileSync(EVENT_LOG_FILE, JSON.stringify(trimmed));
+}
+
+app.get('/api/event-log', (req, res) => {
+  res.json(loadEventLog());
+});
+
 async function sendAutomationNotification(token, store, message) {
+  logEvent('notification', { message });
   const notifyService = store['notify-service'];
   if (!notifyService) return;
   await callHaService(token, 'notify', notifyService, undefined, { message, title: 'Power Dashboard' });
@@ -1673,7 +1773,14 @@ async function checkFaultWarningNotifications() {
     const lastNum = automationState[key] != null ? automationState[key].lastNum : 0;
     if (num !== 0 && num !== lastNum) {
       const desc = codeTable[num] || 'not in the verified code list';
-      await sendAutomationNotification(token, store, `${prefix}${String(num).padStart(3, '0')} is now active: ${desc}.`);
+      const code = `${prefix}${String(num).padStart(3, '0')}`;
+      logEvent(prefix === 'E' ? 'fault' : 'warning', { code, description: desc, state: 'active' });
+      await sendAutomationNotification(token, store, `${code} is now active: ${desc}.`);
+    } else if (num === 0 && lastNum !== 0) {
+      // Clearing is logged (for a complete history) but doesn't send its own notification -
+      // matches the existing behavior of only alerting on the problem starting, not ending.
+      const code = `${prefix}${String(lastNum).padStart(3, '0')}`;
+      logEvent(prefix === 'E' ? 'fault' : 'warning', { code, description: codeTable[lastNum] || 'not in the verified code list', state: 'cleared' });
     }
     automationState[key] = { lastNum: num };
   }
@@ -1796,6 +1903,8 @@ const ALL_DATA_FILES = [
   '/data/daily-usage-history.json',
   '/data/clipping-tracker.json',
   '/data/clipping-history.json',
+  '/data/event-log.json',
+  '/data/voltage-pv-history.json',
   '/data/hourly-usage.json',
   '/data/automation-state.json',
   '/data/appliance-daily-energy.json',
