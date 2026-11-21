@@ -1155,6 +1155,7 @@ function saveAutomationState(state) {
 // possible at all, since most Sonoff-style plugs only expose instantaneous watts, not their
 // own running daily total.
 const APPLIANCE_ENERGY_FILE = '/data/appliance-daily-energy.json';
+const APPLIANCE_ENERGY_HISTORY_FILE = '/data/appliance-energy-history.json';
 
 function loadApplianceEnergy() {
   try {
@@ -1166,6 +1167,17 @@ function loadApplianceEnergy() {
 function saveApplianceEnergy(data) {
   fs.mkdirSync(path.dirname(APPLIANCE_ENERGY_FILE), { recursive: true });
   fs.writeFileSync(APPLIANCE_ENERGY_FILE, JSON.stringify(data));
+}
+function loadApplianceEnergyHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(APPLIANCE_ENERGY_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {}; // { [date]: { [applianceKey]: kwh } }
+  }
+}
+function saveApplianceEnergyHistory(data) {
+  fs.mkdirSync(path.dirname(APPLIANCE_ENERGY_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(APPLIANCE_ENERGY_HISTORY_FILE, JSON.stringify(data));
 }
 
 async function sampleApplianceEnergy() {
@@ -1185,13 +1197,21 @@ async function sampleApplianceEnergy() {
   const today = localDateString(tz, new Date());
   const energy = loadApplianceEnergy();
   const now = Date.now();
+  let historyChanged = false;
+  const history = loadApplianceEnergyHistory();
 
   for (const [key, appliance] of entries) {
     const watts = await fetchEntityState(token, appliance.powerEntity);
     if (watts === null) continue;
     const prev = energy[key];
-    // Day rolled over (or first-ever sample) - start fresh rather than carry yesterday's total.
+    // Day rolled over (or first-ever sample) - commit yesterday's total to history (if there
+    // was a real previous day to commit) before starting fresh, rather than silently losing it.
     if (!prev || prev.date !== today) {
+      if (prev && prev.date && prev.kwh > 0) {
+        if (!history[prev.date]) history[prev.date] = {};
+        history[prev.date][key] = Math.round(prev.kwh * 100) / 100;
+        historyChanged = true;
+      }
       energy[key] = { date: today, kwh: 0, lastSampleAt: now };
       continue; // first sample of the day establishes the baseline timestamp, not yet energy
     }
@@ -1202,10 +1222,11 @@ async function sampleApplianceEnergy() {
     energy[key] = { date: today, kwh: prev.kwh + Math.max(0, addedKwh), lastSampleAt: now };
   }
   saveApplianceEnergy(energy);
+  if (historyChanged) saveApplianceEnergyHistory(history);
 }
 
 app.get('/api/appliance-daily-energy', (req, res) => {
-  res.json(loadApplianceEnergy());
+  res.json({ today: loadApplianceEnergy(), history: loadApplianceEnergyHistory() });
 });
 
 setInterval(() => {
@@ -1789,6 +1810,39 @@ async function checkFaultWarningNotifications() {
   saveAutomationState(automationState);
 }
 
+// Appliance wattage spike detection - runs on the 60s loop specifically, not the 15-min one the
+// other spike/history trackers use. The whole point here is correlating a load ramping up with
+// an EPS overload a moment later, and an overload can start and get handled by the protection
+// check (which runs every 3s) well inside a 15-minute window - sampling that coarsely would
+// routinely miss the exact appliance responsible. 60s is a reasonable middle ground: much more
+// useful for this than 15 minutes, without polling every configured appliance as fast as the
+// safety-critical overload check itself needs to run.
+async function checkApplianceWattageSpikes() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive, appliances;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+    appliances = JSON.parse(store['appliance-estimates'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa) return;
+
+  const automationState = loadAutomationState();
+  for (const [key, app] of Object.entries(appliances)) {
+    if (!app.powerEntity) continue;
+    const watts = await fetchEntityState(token, app.powerEntity);
+    const stateKey = `applianceWatts_${key}`;
+    const lastWatts = automationState[stateKey] ? automationState[stateKey].lastWatts : null;
+    const spike = checkSpike(app.label || key, lastWatts, watts);
+    if (spike) logEvent('spike', spike);
+    automationState[stateKey] = { lastWatts: watts };
+  }
+  saveAutomationState(automationState);
+}
+
 // EPS overload safety shutoff - the one automation in this file that isn't a configurable "rule"
 // in the generic list, since it's meant to be hard to accidentally disable alongside something
 // experimental. Edge-triggered on the warning code becoming 28 specifically (verified as "EPS
@@ -1879,6 +1933,7 @@ setInterval(() => {
   checkSolarThreshold().catch((e) => console.error('Solar threshold check error:', e.message));
   checkVoltageThreshold().catch((e) => console.error('Voltage threshold check error:', e.message));
   checkFaultWarningNotifications().catch((e) => console.error('Fault/warning notification check error:', e.message));
+  checkApplianceWattageSpikes().catch((e) => console.error('Appliance wattage spike check error:', e.message));
 }, 60 * 1000);
 setInterval(() => {
   runLightWarningFlashes().catch((e) => console.error('Light warning flash error:', e.message));
@@ -1908,6 +1963,7 @@ const ALL_DATA_FILES = [
   '/data/hourly-usage.json',
   '/data/automation-state.json',
   '/data/appliance-daily-energy.json',
+  '/data/appliance-energy-history.json',
   '/data/eskom-cache.json',
   '/data/grid-state.json',
 ];

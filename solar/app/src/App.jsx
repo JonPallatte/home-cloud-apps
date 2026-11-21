@@ -128,6 +128,7 @@ const DEFAULT_SETTINGS = {
   hideDocumentationCard: false,
   hideEventLogCard: false,
   hideVoltagePvHistoryCard: false,
+  hideApplianceEnergyCard: false,
   // Extra single-sensor cards - no standard HA naming convention exists for any of these
   // (Tuya pH sensors and network-traffic sensors both use whatever name you gave the device),
   // so each is just a user-picked entity ID rather than something auto-detected.
@@ -476,6 +477,7 @@ const HIDE_TOGGLE_GROUPS = [
       { key: 'hideClippingCards', label: 'Clipping tracking', desc: "Today's clipping minutes plus the previous-days chart." },
       { key: 'hideVoltagePvHistoryCard', label: 'Voltage & PV history chart', desc: 'A rolling time series of PV1/PV2 wattage and voltage, not just daily totals.' },
       { key: 'hideEventLogCard', label: 'Event log', desc: 'Faults/warnings becoming active or clearing, notifications sent, and detected wattage/voltage spikes.' },
+      { key: 'hideApplianceEnergyCard', label: 'Per-appliance daily usage', desc: "Today's kWh and the previous-days chart, for every appliance with a wattage sensor configured." },
     ],
   },
   {
@@ -1005,6 +1007,7 @@ export default function PowerDashboard() {
   const [clippingData, setClippingData] = useState({ history: {}, today: null });
   const [eventLog, setEventLog] = useState([]);
   const [voltagePvHistory, setVoltagePvHistory] = useState([]);
+  const [applianceEnergy, setApplianceEnergy] = useState({ today: {}, history: {} });
   const [todayTempPeak, setTodayTempPeak] = useState(null);
   const [backupStatus, setBackupStatus] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
@@ -1434,6 +1437,25 @@ export default function PowerDashboard() {
     }
     fetchVoltagePvHistory();
     const interval = setInterval(fetchVoltagePvHistory, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Per-appliance daily kWh - today's running totals plus committed history, same cadence.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchApplianceEnergy() {
+      try {
+        const res = await fetch('api/appliance-daily-energy');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) setApplianceEnergy({ today: data.today || {}, history: data.history || {} });
+      } catch (e) {}
+    }
+    fetchApplianceEnergy();
+    const interval = setInterval(fetchApplianceEnergy, 10 * 60 * 1000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -3504,35 +3526,111 @@ export default function PowerDashboard() {
           </div>
         )}
 
-        {eventLog.length > 0 && !settings.hideEventLogCard && (
-          <div className="card fade-card" style={{ animationDelay: '0.37s' }}>
-            <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Event log</div>
-            <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
-              Faults and warnings becoming active or clearing, every notification actually sent, and detected wattage/voltage
-              spikes - most recent first, showing up to the last 100.
+        {eventLog.length > 0 && !settings.hideEventLogCard && (() => {
+          function eventColor(ev) {
+            return ev.type === 'fault' ? C.coral : ev.type === 'warning' ? C.amber : ev.type === 'spike' ? C.teal : C.textSecondary;
+          }
+          function eventLabel(ev) {
+            if (ev.type === 'fault' || ev.type === 'warning') return `${ev.code} ${ev.state === 'active' ? 'became active' : 'cleared'}: ${ev.description}`;
+            if (ev.type === 'spike') return `${ev.string} jumped ${ev.direction === 'up' ? 'up' : 'down'} from ${ev.from}W to ${ev.to}W`;
+            return ev.message;
+          }
+          function renderRow(ev, i, withBorder) {
+            return (
+              <div key={i} style={{ padding: '8px 0', borderTop: withBorder ? `1px solid ${C.border}` : 'none' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: 10, color: eventColor(ev), fontWeight: 700, textTransform: 'uppercase' }}>{ev.type}</span>
+                  <span style={{ fontSize: 10, color: C.textFaint, fontFamily: "'JetBrains Mono', monospace" }}>
+                    {new Date(ev.time).toLocaleString()}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: C.textPrimary, marginTop: 2 }}>{eventLabel(ev)}</div>
+              </div>
+            );
+          }
+          const newestFirst = eventLog.slice().reverse();
+          const recent = newestFirst.slice(0, 3);
+          const rest = newestFirst.slice(3, 100);
+
+          function exportEventLog() {
+            const rows = [['Time', 'Type', 'Details']];
+            newestFirst.forEach((ev) => rows.push([new Date(ev.time).toLocaleString(), ev.type, eventLabel(ev)]));
+            downloadCsv(`solar-event-log-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+          }
+
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.37s' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <div style={{ fontSize: 12, color: C.textSecondary }}>Event log</div>
+                <button
+                  onClick={exportEventLog}
+                  style={{ fontSize: 11, padding: '5px 10px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.panelAlt, color: C.textSecondary, cursor: 'pointer' }}
+                >
+                  Export CSV
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
+                Faults and warnings becoming active or clearing, every notification actually sent, and detected wattage/voltage
+                spikes on PV1/PV2 and on any appliance with a wattage sensor configured - so a load ramping up right before an EPS
+                overload shows up here too, for tracing what likely caused it. Kept server-side to the most recent 500 entries;
+                export covers everything currently kept, not just what's shown below.
+              </div>
+              {recent.map((ev, i) => renderRow(ev, i, i > 0))}
+              {rest.length > 0 && (
+                <details>
+                  <summary style={{ cursor: 'pointer', fontSize: 12, color: C.teal, padding: '8px 0', borderTop: `1px solid ${C.border}` }}>
+                    Show {rest.length} earlier {rest.length === 1 ? 'entry' : 'entries'}
+                  </summary>
+                  {rest.map((ev, i) => renderRow(ev, i, true))}
+                </details>
+              )}
             </div>
-            <div style={{ maxHeight: 360, overflowY: 'auto' }}>
-              {eventLog.slice().reverse().slice(0, 100).map((ev, i) => {
-                const color = ev.type === 'fault' ? C.coral : ev.type === 'warning' ? C.amber : ev.type === 'spike' ? C.teal : C.textSecondary;
-                const label =
-                  ev.type === 'fault' || ev.type === 'warning' ? `${ev.code} ${ev.state === 'active' ? 'became active' : 'cleared'}: ${ev.description}` :
-                  ev.type === 'spike' ? `${ev.string} jumped ${ev.direction === 'up' ? 'up' : 'down'} from ${ev.from}W to ${ev.to}W` :
-                  ev.message;
-                return (
-                  <div key={i} style={{ padding: '8px 0', borderTop: i > 0 ? `1px solid ${C.border}` : 'none' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontSize: 10, color, fontWeight: 700, textTransform: 'uppercase' }}>{ev.type}</span>
-                      <span style={{ fontSize: 10, color: C.textFaint, fontFamily: "'JetBrains Mono', monospace" }}>
-                        {new Date(ev.time).toLocaleString()}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: C.textPrimary, marginTop: 2 }}>{label}</div>
-                  </div>
-                );
-              })}
+          );
+        })()}
+
+        {Object.keys(applianceEnergy.today).length > 0 && !settings.hideApplianceEnergyCard && (() => {
+          const PALETTE = [C.teal, C.amber, C.coral, C.textPrimary, C.textSecondary];
+          const todayEntries = Object.entries(applianceEnergy.today)
+            .map(([key, v]) => ({ key, label: (appliances[key] && appliances[key].label) || key, kwh: v.kwh }))
+            .sort((a, b) => b.kwh - a.kwh);
+          const allKeys = Array.from(new Set(Object.values(applianceEnergy.history).flatMap((day) => Object.keys(day))));
+          const historyRows = Object.entries(applianceEnergy.history)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([date, day]) => ({ date: date.slice(5), ...day }));
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.38s' }}>
+              <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Per-appliance daily usage</div>
+              <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
+                Every appliance with a wattage sensor configured, integrated the same way the whole-system daily usage above is.
+              </div>
+              {todayEntries.map((e) => (
+                <div key={e.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '6px 0', borderTop: `1px solid ${C.border}` }}>
+                  <span style={{ color: C.textPrimary }}>{e.label}</span>
+                  <span style={{ fontFamily: "'JetBrains Mono', monospace", color: C.textSecondary }}>{round1(e.kwh)} kWh</span>
+                </div>
+              ))}
+              {historyRows.length > 0 && (
+                <>
+                  <div style={{ fontSize: 11, color: C.textFaint, marginTop: 14, marginBottom: 4 }}>Previous days</div>
+                  <ResponsiveContainer width="100%" height={200}>
+                    <BarChart data={historyRows}>
+                      <XAxis dataKey="date" tick={{ fontSize: 10, fill: C.textFaint }} />
+                      <YAxis tick={{ fontSize: 10, fill: C.textFaint }} unit="kWh" width={46} />
+                      <Tooltip
+                        contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }}
+                        labelStyle={{ color: C.textPrimary }}
+                      />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      {allKeys.map((key, i) => (
+                        <Bar key={key} dataKey={key} name={(appliances[key] && appliances[key].label) || key} stackId="a" fill={PALETTE[i % PALETTE.length]} radius={i === allKeys.length - 1 ? [4, 4, 0, 0] : undefined} />
+                      ))}
+                    </BarChart>
+                  </ResponsiveContainer>
+                </>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
         </>)}
 
         {activeTab === 'forecast' && (<>
