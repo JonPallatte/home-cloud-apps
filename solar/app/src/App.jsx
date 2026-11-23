@@ -129,6 +129,7 @@ const DEFAULT_SETTINGS = {
   hideEventLogCard: false,
   hideVoltagePvHistoryCard: false,
   hideApplianceEnergyCard: false,
+  hideGeneratorCard: false,
   // Extra single-sensor cards - no standard HA naming convention exists for any of these
   // (Tuya pH sensors and network-traffic sensors both use whatever name you gave the device),
   // so each is just a user-picked entity ID rather than something auto-detected.
@@ -494,6 +495,7 @@ const HIDE_TOGGLE_GROUPS = [
     toggles: [
       { key: 'hideLegacyDeviceId', label: 'Manual device ID / webhook fields', desc: 'The eWeLink device ID and webhook fields under a flexible load, for controlling it without a linked Home Assistant device.' },
       { key: 'hideCookPlanner', label: 'Cook planner', desc: 'The grill cook-time scheduler - unrelated to the solar/battery system itself.' },
+      { key: 'hideGeneratorCard', label: 'Generator fuel cost tracker', desc: 'Auto-detected generator run sessions, manual entries, and the cost-per-kWh log.' },
     ],
   },
   {
@@ -1008,6 +1010,11 @@ export default function PowerDashboard() {
   const [eventLog, setEventLog] = useState([]);
   const [voltagePvHistory, setVoltagePvHistory] = useState([]);
   const [applianceEnergy, setApplianceEnergy] = useState({ today: {}, history: {} });
+  const [generatorPowerEntity, setGeneratorPowerEntity] = useState('');
+  const [defaultPricePerLitre, setDefaultPricePerLitre] = useState('');
+  const [generatorLog, setGeneratorLog] = useState([]);
+  const [generatorFormValues, setGeneratorFormValues] = useState({});
+  const [manualGenEntry, setManualGenEntry] = useState({ litres: '', pricePerLitre: '', kwh: '', runtimeHours: '' });
   const [todayTempPeak, setTodayTempPeak] = useState(null);
   const [backupStatus, setBackupStatus] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
@@ -1456,6 +1463,44 @@ export default function PowerDashboard() {
     }
     fetchApplianceEnergy();
     const interval = setInterval(fetchApplianceEnergy, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await storage.get('generator-config');
+        if (res && res.value) {
+          const cfg = JSON.parse(res.value);
+          setGeneratorPowerEntity(cfg.powerEntity || '');
+          setDefaultPricePerLitre(cfg.defaultPricePerLitre || '');
+        }
+      } catch (e) {}
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    storage.set('generator-config', JSON.stringify({ powerEntity: generatorPowerEntity, defaultPricePerLitre })).catch(() => {});
+  }, [generatorPowerEntity, defaultPricePerLitre, loaded]);
+
+  // Generator log - pending sessions awaiting litres/price, plus completed entries. 2-min
+  // cadence - a new pending session only appears once the generator has actually stopped, so
+  // there's no benefit to polling as fast as the live data above.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchGeneratorLog() {
+      try {
+        const res = await fetch('api/generator-log');
+        if (!res.ok || cancelled) return;
+        setGeneratorLog(await res.json());
+      } catch (e) {}
+    }
+    fetchGeneratorLog();
+    const interval = setInterval(fetchGeneratorLog, 2 * 60 * 1000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -2285,6 +2330,65 @@ export default function PowerDashboard() {
     } finally {
       setInverterModelLoading(false);
     }
+  }
+
+  async function completeGeneratorSession(id) {
+    const values = generatorFormValues[id] || {};
+    const litres = Number(values.litres);
+    const pricePerLitre = Number(values.pricePerLitre);
+    if (!litres || !pricePerLitre) return;
+    try {
+      const res = await fetch(`api/generator-log/${id}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ litres, pricePerLitre }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setGeneratorLog((prev) => prev.map((e) => (e.id === id ? updated : e)));
+        setGeneratorFormValues((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+    } catch (e) {}
+  }
+
+  async function addManualGeneratorEntry() {
+    const litres = Number(manualGenEntry.litres);
+    const pricePerLitre = Number(manualGenEntry.pricePerLitre);
+    const kwh = Number(manualGenEntry.kwh);
+    const runtimeHours = manualGenEntry.runtimeHours ? Number(manualGenEntry.runtimeHours) : null;
+    if (!litres || !pricePerLitre || !kwh) return;
+    try {
+      const res = await fetch('api/generator-log/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ litres, pricePerLitre, kwh, runtimeHours }),
+      });
+      if (res.ok) {
+        setManualGenEntry({ litres: '', pricePerLitre: '', kwh: '', runtimeHours: '' });
+        const refreshed = await fetch('api/generator-log');
+        if (refreshed.ok) setGeneratorLog(await refreshed.json());
+      }
+    } catch (e) {}
+  }
+
+  async function deleteGeneratorEntry(id) {
+    try {
+      await fetch(`api/generator-log/${id}`, { method: 'DELETE' });
+      setGeneratorLog((prev) => prev.filter((e) => e.id !== id));
+    } catch (e) {}
+  }
+
+  function exportGeneratorLog() {
+    const completed = generatorLog.filter((e) => !e.pending);
+    const rows = [['Date', 'Litres', 'Price/Litre', 'Total Cost', 'kWh Delivered', 'Runtime (h)', 'Cost per kWh']];
+    completed.forEach((e) => rows.push([
+      new Date(e.date).toLocaleString(), e.litres, e.pricePerLitre, e.cost, e.kwh, e.runtimeHours ?? '', e.costPerKwh ?? '',
+    ]));
+    downloadCsv(`generator-fuel-log-${new Date().toISOString().slice(0, 10)}.csv`, rows);
   }
 
   async function saveDirectAccessPassword() {
@@ -4452,6 +4556,108 @@ export default function PowerDashboard() {
             </div>
           </div>
         )}
+
+        {!settings.hideGeneratorCard && (() => {
+          const pending = generatorLog.filter((e) => e.pending);
+          const completed = generatorLog.slice().filter((e) => !e.pending).reverse();
+          const avgCostPerKwh = completed.length > 0
+            ? completed.reduce((sum, e) => sum + (e.costPerKwh || 0), 0) / completed.filter((e) => e.costPerKwh != null).length
+            : null;
+          const totalSpent = completed.reduce((sum, e) => sum + (e.cost || 0), 0);
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.75s', padding: 20 }}>
+              <div style={{ fontSize: 13, color: C.textSecondary, marginBottom: 4 }}>Generator fuel cost tracker</div>
+              <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 14 }}>
+                Detects a generator run from the power entity below (power crossing a threshold, not an eWeLink-specific "runtime"
+                reading, which may not actually be exposed to Home Assistant) and computes kWh + runtime itself. Litres and price
+                per litre always need your input - no smart breaker can know how much fuel you put in the tank.
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 220px' }}>
+                  <span style={{ fontSize: 11, color: C.textFaint }}>Generator power entity</span>
+                  <input className="txt-input" style={{ width: '100%', fontSize: 11 }} list="sensor-entity-options" placeholder="Type to search your entities..." value={generatorPowerEntity} onChange={(e) => setGeneratorPowerEntity(e.target.value)} />
+                </div>
+                <div style={{ flex: '1 1 140px' }}>
+                  <span style={{ fontSize: 11, color: C.textFaint }}>Current price/litre (R)</span>
+                  <input type="number" className="kwh-input" style={{ width: '100%' }} placeholder="e.g. 30.24" value={defaultPricePerLitre} onChange={(e) => setDefaultPricePerLitre(e.target.value)} />
+                </div>
+              </div>
+
+              {completed.length > 0 && (
+                <div style={{ display: 'flex', gap: 16, marginTop: 10, marginBottom: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+                  <div>
+                    <div style={{ fontSize: 10, color: C.textFaint }}>Avg. cost/kWh</div>
+                    <div style={{ fontSize: 18, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700 }}>R{avgCostPerKwh != null ? avgCostPerKwh.toFixed(2) : '-'}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: C.textFaint }}>Total spent (logged)</div>
+                    <div style={{ fontSize: 18, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700 }}>R{totalSpent.toFixed(2)}</div>
+                  </div>
+                </div>
+              )}
+
+              {pending.length > 0 && (
+                <div style={{ marginBottom: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+                  <div style={{ fontSize: 12, color: C.amber, fontWeight: 700, marginBottom: 8 }}>
+                    {pending.length} run{pending.length === 1 ? '' : 's'} awaiting litres & price
+                  </div>
+                  {pending.map((e) => (
+                    <div key={e.id} style={{ background: C.panelAlt, borderRadius: 8, padding: 10, marginBottom: 8 }}>
+                      <div style={{ fontSize: 11, color: C.textSecondary, marginBottom: 6 }}>
+                        {new Date(e.date).toLocaleString()} - {e.kwh} kWh over {e.runtimeHours}h (avg {e.avgWatts}W)
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          type="number" className="kwh-input" style={{ flex: 1, width: 'auto' }} placeholder="Litres used"
+                          value={(generatorFormValues[e.id] && generatorFormValues[e.id].litres) || ''}
+                          onChange={(ev) => setGeneratorFormValues((prev) => ({ ...prev, [e.id]: { ...prev[e.id], litres: ev.target.value } }))}
+                        />
+                        <input
+                          type="number" className="kwh-input" style={{ flex: 1, width: 'auto' }} placeholder="Price/litre"
+                          value={(generatorFormValues[e.id] && generatorFormValues[e.id].pricePerLitre) || defaultPricePerLitre || ''}
+                          onChange={(ev) => setGeneratorFormValues((prev) => ({ ...prev, [e.id]: { ...prev[e.id], pricePerLitre: ev.target.value } }))}
+                        />
+                        <button onClick={() => completeGeneratorSession(e.id)} style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, border: 'none', background: C.teal, color: C.bg, fontWeight: 700, cursor: 'pointer' }}>Save</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <details style={{ marginBottom: 14, paddingTop: 14, borderTop: `1px solid ${C.border}` }}>
+                <summary style={{ cursor: 'pointer', fontSize: 12, color: C.teal }}>Add a manual entry (no breaker data)</summary>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                  <input type="number" className="kwh-input" style={{ width: 90 }} placeholder="Litres" value={manualGenEntry.litres} onChange={(e) => setManualGenEntry((p) => ({ ...p, litres: e.target.value }))} />
+                  <input type="number" className="kwh-input" style={{ width: 100 }} placeholder="Price/L" value={manualGenEntry.pricePerLitre} onChange={(e) => setManualGenEntry((p) => ({ ...p, pricePerLitre: e.target.value }))} />
+                  <input type="number" className="kwh-input" style={{ width: 90 }} placeholder="kWh" value={manualGenEntry.kwh} onChange={(e) => setManualGenEntry((p) => ({ ...p, kwh: e.target.value }))} />
+                  <input type="number" className="kwh-input" style={{ width: 100 }} placeholder="Runtime (h)" value={manualGenEntry.runtimeHours} onChange={(e) => setManualGenEntry((p) => ({ ...p, runtimeHours: e.target.value }))} />
+                  <button onClick={addManualGeneratorEntry} style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, border: 'none', background: C.teal, color: C.bg, fontWeight: 700, cursor: 'pointer' }}>Add</button>
+                </div>
+              </details>
+
+              {completed.length > 0 && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <span style={{ fontSize: 12, color: C.textSecondary }}>Log ({completed.length})</span>
+                    <button onClick={exportGeneratorLog} style={{ fontSize: 11, padding: '5px 10px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.panelAlt, color: C.textSecondary, cursor: 'pointer' }}>Export CSV</button>
+                  </div>
+                  {completed.map((e) => (
+                    <div key={e.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderTop: `1px solid ${C.border}` }}>
+                      <div>
+                        <div style={{ fontSize: 12, color: C.textPrimary }}>{new Date(e.date).toLocaleDateString()} - {e.litres}L @ R{e.pricePerLitre}/L = R{e.cost}</div>
+                        <div style={{ fontSize: 11, color: C.textFaint }}>{e.kwh} kWh{e.runtimeHours ? ` over ${e.runtimeHours}h` : ''} - R{e.costPerKwh}/kWh{e.manual ? ' (manual)' : ''}</div>
+                      </div>
+                      <button onClick={() => deleteGeneratorEntry(e.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}>
+                        <Trash2 size={14} color={C.textFaint} />
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          );
+        })()}
 
         </>)}
 

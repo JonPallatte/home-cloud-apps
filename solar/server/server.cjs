@@ -1234,6 +1234,154 @@ setInterval(() => {
 }, 15 * 60 * 1000);
 setTimeout(() => sampleApplianceEnergy().catch((e) => console.error('Appliance energy sample error:', e.message)), 14000);
 
+// --- Generator fuel cost tracker ---
+// "Runtime" and "Consumption" as shown in the eWeLink app may well be eWeLink's own
+// cloud-calculated display values, not necessarily exposed as discrete Home Assistant entities -
+// rather than guess at an uncertain entity name for those, this detects a generator session
+// independently from the power reading alone (confirmed available for Sonoff power-monitoring
+// switches throughout this whole project) and computes kWh + runtime itself via the same
+// trapezoidal integration used by the other energy trackers in this file. Litres and price are
+// never something a smart breaker can know on its own - those always need a person to enter
+// them, regardless of how good the power-based detection is.
+const GENERATOR_LOG_FILE = '/data/generator-log.json';
+const GENERATOR_SESSION_POWER_THRESHOLD_WATTS = 50; // below this, considered off/idle
+
+function loadGeneratorLog() {
+  try {
+    return JSON.parse(fs.readFileSync(GENERATOR_LOG_FILE, 'utf8'));
+  } catch (e) {
+    return []; // array of session/entry objects, newest last
+  }
+}
+function saveGeneratorLog(log) {
+  fs.mkdirSync(path.dirname(GENERATOR_LOG_FILE), { recursive: true });
+  fs.writeFileSync(GENERATOR_LOG_FILE, JSON.stringify(log));
+}
+
+app.get('/api/generator-log', (req, res) => {
+  res.json(loadGeneratorLog());
+});
+
+// Completes a pending (auto-detected) session with the litres and price per litre a person
+// enters, computing cost and cost/kWh at that point - or edits an already-completed entry's
+// litres/price if the figure needs correcting later.
+app.post('/api/generator-log/:id/complete', (req, res) => {
+  const log = loadGeneratorLog();
+  const entry = log.find((e) => e.id === req.params.id);
+  if (!entry) return res.status(404).json({ error: 'No session with that id.' });
+  const { litres, pricePerLitre } = req.body || {};
+  if (litres == null || pricePerLitre == null || litres <= 0 || pricePerLitre <= 0) {
+    return res.status(400).json({ error: 'Litres and price per litre must both be positive numbers.' });
+  }
+  entry.litres = litres;
+  entry.pricePerLitre = pricePerLitre;
+  entry.cost = Math.round(litres * pricePerLitre * 100) / 100;
+  entry.costPerKwh = entry.kwh > 0 ? Math.round((entry.cost / entry.kwh) * 100) / 100 : null;
+  entry.pending = false;
+  saveGeneratorLog(log);
+  res.json(entry);
+});
+
+// A fully-manual entry, for when there's no power entity configured at all, or for logging a
+// past run retroactively - litres/price/kWh/runtime all supplied directly rather than detected.
+app.post('/api/generator-log/manual', (req, res) => {
+  const { litres, pricePerLitre, kwh, runtimeHours, date } = req.body || {};
+  if (!litres || !pricePerLitre || !kwh) {
+    return res.status(400).json({ error: 'Litres, price per litre, and kWh delivered are all required.' });
+  }
+  const log = loadGeneratorLog();
+  const cost = Math.round(litres * pricePerLitre * 100) / 100;
+  log.push({
+    id: 'gen_' + Date.now(),
+    date: date || new Date().toISOString(),
+    pending: false,
+    manual: true,
+    litres, pricePerLitre, cost,
+    kwh, runtimeHours: runtimeHours || null,
+    costPerKwh: kwh > 0 ? Math.round((cost / kwh) * 100) / 100 : null,
+  });
+  saveGeneratorLog(log);
+  res.json({ ok: true });
+});
+
+app.delete('/api/generator-log/:id', (req, res) => {
+  const log = loadGeneratorLog();
+  const filtered = log.filter((e) => e.id !== req.params.id);
+  saveGeneratorLog(filtered);
+  res.json({ ok: true });
+});
+
+async function sampleGeneratorSession() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let config;
+  try {
+    config = JSON.parse(store['generator-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!config.powerEntity) return;
+
+  const watts = await fetchEntityState(token, config.powerEntity);
+  const automationState = loadAutomationState();
+  const session = automationState['generatorSession'] || null;
+  const now = Date.now();
+  const running = watts != null && watts >= GENERATOR_SESSION_POWER_THRESHOLD_WATTS;
+
+  if (running && !session) {
+    // Session starting - begin tracking.
+    automationState['generatorSession'] = { startedAt: now, lastSampleAt: now, kwh: 0, wattSum: 0, wattSamples: 0 };
+    saveAutomationState(automationState);
+    return;
+  }
+
+  if (running && session) {
+    // Still running - integrate power over the elapsed time since the last sample, same
+    // trapezoidal approach as the other energy trackers in this file.
+    const hoursElapsed = (now - session.lastSampleAt) / 3600000;
+    if (hoursElapsed > 0 && hoursElapsed < 0.5) {
+      // A genuine gap (restart, HA outage) isn't integrated as continuous draw, same guard used
+      // elsewhere in this file.
+      session.kwh += (watts / 1000) * hoursElapsed;
+    }
+    session.lastSampleAt = now;
+    session.wattSum += watts;
+    session.wattSamples += 1;
+    automationState['generatorSession'] = session;
+    saveAutomationState(automationState);
+    return;
+  }
+
+  if (!running && session) {
+    // Session just ended - commit it as a pending log entry awaiting litres/price.
+    const runtimeHours = (session.lastSampleAt - session.startedAt) / 3600000;
+    if (session.kwh > 0.01 && runtimeHours > 0.02) { // ignore a trivial blip, not a real run
+      const log = loadGeneratorLog();
+      log.push({
+        id: 'gen_' + session.startedAt,
+        date: new Date(session.startedAt).toISOString(),
+        pending: true,
+        manual: false,
+        litres: null, pricePerLitre: null, cost: null, costPerKwh: null,
+        kwh: Math.round(session.kwh * 100) / 100,
+        runtimeHours: Math.round(runtimeHours * 100) / 100,
+        avgWatts: session.wattSamples > 0 ? Math.round(session.wattSum / session.wattSamples) : null,
+      });
+      saveGeneratorLog(log);
+    }
+    delete automationState['generatorSession'];
+    saveAutomationState(automationState);
+  }
+}
+
+// Every 60s - frequent enough to track a session reasonably accurately without hammering the
+// entity; a generator run is typically hours long, so this resolution is more than adequate.
+setInterval(() => {
+  sampleGeneratorSession().catch((e) => console.error('Generator session error:', e.message));
+}, 60 * 1000);
+setTimeout(() => sampleGeneratorSession().catch((e) => console.error('Generator session error:', e.message)), 15000);
+
 // Opt-in per rule (rule.notifyOnTrigger), not global - some automations are minor enough that
 // a notification every time would just be noise. Reuses the same notify-service the grid-loss
 // feature already uses, so there's one place the user configures "where do notifications go."
@@ -1964,6 +2112,7 @@ const ALL_DATA_FILES = [
   '/data/automation-state.json',
   '/data/appliance-daily-energy.json',
   '/data/appliance-energy-history.json',
+  '/data/generator-log.json',
   '/data/eskom-cache.json',
   '/data/grid-state.json',
 ];
