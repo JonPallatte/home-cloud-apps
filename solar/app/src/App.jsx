@@ -478,7 +478,7 @@ const HIDE_TOGGLE_GROUPS = [
       { key: 'hideClippingCards', label: 'Clipping tracking', desc: "Today's clipping minutes plus the previous-days chart." },
       { key: 'hideVoltagePvHistoryCard', label: 'Voltage & PV history chart', desc: 'A rolling time series of PV1/PV2 wattage and voltage, not just daily totals.' },
       { key: 'hideEventLogCard', label: 'Event log', desc: 'Faults/warnings becoming active or clearing, notifications sent, and detected wattage/voltage spikes.' },
-      { key: 'hideApplianceEnergyCard', label: 'Per-appliance daily usage', desc: "Today's kWh and the previous-days chart, for every appliance with a wattage sensor configured." },
+      { key: 'hideApplianceEnergyCard', label: 'Per-appliance daily usage', desc: "Today's kWh and the previous-days chart, for every appliance with a wattage sensor plus any entity added to track." },
     ],
   },
   {
@@ -1010,6 +1010,9 @@ export default function PowerDashboard() {
   const [eventLog, setEventLog] = useState([]);
   const [voltagePvHistory, setVoltagePvHistory] = useState([]);
   const [applianceEnergy, setApplianceEnergy] = useState({ today: {}, history: {} });
+  const [trackedEntities, setTrackedEntities] = useState({});
+  const [newTrackedLabel, setNewTrackedLabel] = useState('');
+  const [newTrackedEntity, setNewTrackedEntity] = useState('');
   const [generatorPowerEntity, setGeneratorPowerEntity] = useState('');
   const [defaultPricePerLitre, setDefaultPricePerLitre] = useState('');
   const [generatorLog, setGeneratorLog] = useState([]);
@@ -1059,6 +1062,10 @@ export default function PowerDashboard() {
           });
           setAppliances(merged);
         }
+      } catch (e) {}
+      try {
+        const tres = await storage.get('tracked-entities');
+        if (tres && tres.value) setTrackedEntities(JSON.parse(tres.value));
       } catch (e) {}
       try {
         const res2 = await storage.get('last-soc');
@@ -1176,6 +1183,27 @@ export default function PowerDashboard() {
     if (!loaded) return;
     storage.set('appliance-estimates', JSON.stringify(appliances)).catch(() => {});
   }, [appliances, loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    storage.set('tracked-entities', JSON.stringify(trackedEntities)).catch(() => {});
+  }, [trackedEntities, loaded]);
+
+  function addTrackedEntity() {
+    if (!newTrackedLabel.trim() || !newTrackedEntity.trim()) return;
+    const key = 'tracked_' + Date.now();
+    setTrackedEntities((prev) => ({ ...prev, [key]: { label: newTrackedLabel.trim(), powerEntity: newTrackedEntity.trim() } }));
+    setNewTrackedLabel('');
+    setNewTrackedEntity('');
+  }
+
+  function removeTrackedEntity(key) {
+    setTrackedEntities((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!loaded) return;
@@ -2717,6 +2745,16 @@ export default function PowerDashboard() {
           ))}
         </div>
 
+        {/* Shared across every tab deliberately, not nested inside any {activeTab === ...} block -
+            a <datalist> only works for an input referencing it by id while it's actually present
+            in the DOM, and React only renders the active tab's content. A picker on a different
+            tab than wherever this used to live would reference an id with nothing to show. */}
+        <datalist id="sensor-entity-options">
+          {sensorEntities.map((s) => (
+            <option key={s.entity_id} value={s.entity_id}>{s.friendly_name}</option>
+          ))}
+        </datalist>
+
         {activeTab === 'overview' && (<>
         {/* HomeKit-style tile grid */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
@@ -2780,11 +2818,6 @@ export default function PowerDashboard() {
                 Show individual entity fields (any inverter brand - search your real entities below, not just Luxpower's naming)
               </summary>
               <div style={{ marginTop: 10 }}>
-                <datalist id="sensor-entity-options">
-                  {sensorEntities.map((s) => (
-                    <option key={s.entity_id} value={s.entity_id}>{s.friendly_name}</option>
-                  ))}
-                </datalist>
                 {Object.keys(HA_ENTITY_SUFFIXES).map((key) => (
                   <div key={key} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                     <span style={{ fontSize: 11, color: C.textFaint, width: 140, flexShrink: 0 }}>{key}</span>
@@ -3692,10 +3725,13 @@ export default function PowerDashboard() {
           );
         })()}
 
-        {Object.keys(applianceEnergy.today).length > 0 && !settings.hideApplianceEnergyCard && (() => {
+        {!settings.hideApplianceEnergyCard && (() => {
           const PALETTE = [C.teal, C.amber, C.coral, C.textPrimary, C.textSecondary];
+          function resolveLabel(key) {
+            return (appliances[key] && appliances[key].label) || (trackedEntities[key] && trackedEntities[key].label) || key;
+          }
           const todayEntries = Object.entries(applianceEnergy.today)
-            .map(([key, v]) => ({ key, label: (appliances[key] && appliances[key].label) || key, kwh: v.kwh }))
+            .map(([key, v]) => ({ key, label: resolveLabel(key), kwh: v.kwh }))
             .sort((a, b) => b.kwh - a.kwh);
           const allKeys = Array.from(new Set(Object.values(applianceEnergy.history).flatMap((day) => Object.keys(day))));
           const historyRows = Object.entries(applianceEnergy.history)
@@ -3705,8 +3741,32 @@ export default function PowerDashboard() {
             <div className="card fade-card" style={{ animationDelay: '0.38s' }}>
               <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Per-appliance daily usage</div>
               <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
-                Every appliance with a wattage sensor configured, integrated the same way the whole-system daily usage above is.
+                Every appliance with a wattage sensor configured, integrated the same way the whole-system daily usage above is -
+                plus anything added below, for tracking an entity's daily kWh without needing a full appliance profile (kWh
+                estimate, icon, scheduling) just to watch it.
               </div>
+
+              {Object.keys(trackedEntities).length > 0 && (
+                <div style={{ marginBottom: 10 }}>
+                  {Object.entries(trackedEntities).map(([key, t]) => (
+                    <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, padding: '4px 0' }}>
+                      <span style={{ color: C.textSecondary }}>{t.label} <span style={{ color: C.textFaint }}>({t.powerEntity})</span></span>
+                      <button onClick={() => removeTrackedEntity(key)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>
+                        <Trash2 size={13} color={C.textFaint} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <details style={{ marginBottom: 14 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 11, color: C.teal }}>Add an entity to track</summary>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                  <input className="txt-input" style={{ width: 140, fontSize: 11 }} placeholder="Label (e.g. Fish tank)" value={newTrackedLabel} onChange={(e) => setNewTrackedLabel(e.target.value)} />
+                  <input className="txt-input" style={{ flex: 1, minWidth: 160, fontSize: 11 }} list="sensor-entity-options" placeholder="Type to search your entities..." value={newTrackedEntity} onChange={(e) => setNewTrackedEntity(e.target.value)} />
+                  <button onClick={addTrackedEntity} style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, border: 'none', background: C.teal, color: C.bg, fontWeight: 700, cursor: 'pointer' }}>Add</button>
+                </div>
+              </details>
+
               {todayEntries.map((e) => (
                 <div key={e.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '6px 0', borderTop: `1px solid ${C.border}` }}>
                   <span style={{ color: C.textPrimary }}>{e.label}</span>
@@ -3726,7 +3786,7 @@ export default function PowerDashboard() {
                       />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       {allKeys.map((key, i) => (
-                        <Bar key={key} dataKey={key} name={(appliances[key] && appliances[key].label) || key} stackId="a" fill={PALETTE[i % PALETTE.length]} radius={i === allKeys.length - 1 ? [4, 4, 0, 0] : undefined} />
+                        <Bar key={key} dataKey={key} name={resolveLabel(key)} stackId="a" fill={PALETTE[i % PALETTE.length]} radius={i === allKeys.length - 1 ? [4, 4, 0, 0] : undefined} />
                       ))}
                     </BarChart>
                   </ResponsiveContainer>
@@ -4172,6 +4232,9 @@ export default function PowerDashboard() {
                   <div style={{ fontSize: 11, color: C.textFaint, marginTop: 6, marginLeft: 42 }}>One-off deep clean estimate, based on your Aug 29 reading</div>
                 )}
 
+                <details style={{ marginTop: 6, marginLeft: 42 }}>
+                  <summary style={{ cursor: 'pointer', fontSize: 11, color: C.teal, padding: '4px 0' }}>More settings</summary>
+
                 {hasExtras && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10, marginLeft: 42 }}>
                     {app.cleanToggle && (
@@ -4250,6 +4313,7 @@ export default function PowerDashboard() {
                     )}
                   </div>
                 )}
+                </details>
               </div>
             );
           })}

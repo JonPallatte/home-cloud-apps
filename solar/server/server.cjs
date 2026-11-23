@@ -1184,13 +1184,25 @@ async function sampleApplianceEnergy() {
   const token = process.env.SUPERVISOR_TOKEN;
   if (!token) return;
   const store = loadStore();
-  let appliances;
+  let appliances, trackedEntities;
   try {
     appliances = JSON.parse(store['appliance-estimates'] || '{}');
   } catch (e) {
-    return;
+    appliances = {};
   }
-  const entries = Object.entries(appliances).filter(([, a]) => a.powerEntity);
+  try {
+    trackedEntities = JSON.parse(store['tracked-entities'] || '{}');
+  } catch (e) {
+    trackedEntities = {};
+  }
+  // tracked-entities is deliberately separate from appliance-estimates - entities added purely
+  // to watch daily kWh (a fish tank, say) don't need a full appliance profile (kWh estimate,
+  // icon, scheduling) just to be tracked here, so they live in their own, simpler list. Merged
+  // into one set of entries so the rest of this function treats both identically.
+  const entries = [
+    ...Object.entries(appliances).filter(([, a]) => a.powerEntity),
+    ...Object.entries(trackedEntities).filter(([, a]) => a.powerEntity),
+  ];
   if (entries.length === 0) return;
 
   const tz = await getHaTimezone(token);
