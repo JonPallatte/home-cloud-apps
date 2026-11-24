@@ -1394,6 +1394,80 @@ setInterval(() => {
 }, 60 * 1000);
 setTimeout(() => sampleGeneratorSession().catch((e) => console.error('Generator session error:', e.message)), 15000);
 
+// --- Daily battery SOC min/end tracker ---
+// Same commit-before-reset pattern as the other daily trackers in this file. "Dropped to" is the
+// lowest SOC seen that day (typically overnight before solar starts recharging); "ended at" is
+// simply the most recent reading of the day - if the day rolls over before another sample comes
+// in, that last reading stands as the day's end-of-day value. Reuses haConfig.batterySoc, the
+// same entity already configured for the live display, rather than asking for another one.
+const BATTERY_PCT_TODAY_FILE = '/data/battery-pct-today.json';
+const BATTERY_PCT_HISTORY_FILE = '/data/battery-pct-history.json';
+
+function loadBatteryPctToday() {
+  try {
+    return JSON.parse(fs.readFileSync(BATTERY_PCT_TODAY_FILE, 'utf8'));
+  } catch (e) {
+    return null; // { date, min, end }
+  }
+}
+function saveBatteryPctToday(data) {
+  fs.mkdirSync(path.dirname(BATTERY_PCT_TODAY_FILE), { recursive: true });
+  fs.writeFileSync(BATTERY_PCT_TODAY_FILE, JSON.stringify(data));
+}
+function loadBatteryPctHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(BATTERY_PCT_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {}; // { [date]: { min, end } }
+  }
+}
+function saveBatteryPctHistory(data) {
+  fs.mkdirSync(path.dirname(BATTERY_PCT_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(BATTERY_PCT_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/battery-pct-history', (req, res) => {
+  res.json({ today: loadBatteryPctToday(), history: loadBatteryPctHistory() });
+});
+
+async function sampleBatteryPct() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig || !haLive.haConfig.batterySoc) return;
+
+  const pct = await fetchEntityState(token, haLive.haConfig.batterySoc);
+  if (pct == null) return;
+
+  const tz = await getHaTimezone(token);
+  const today = localDateString(tz, new Date());
+  const current = loadBatteryPctToday();
+
+  if (!current || current.date !== today) {
+    // Day rolled over (or first-ever sample) - commit yesterday's {min, end} before resetting.
+    if (current && current.date) {
+      const history = loadBatteryPctHistory();
+      history[current.date] = { min: current.min, end: current.end };
+      saveBatteryPctHistory(history);
+    }
+    saveBatteryPctToday({ date: today, min: pct, end: pct });
+    return;
+  }
+
+  saveBatteryPctToday({ date: today, min: Math.min(current.min, pct), end: pct });
+}
+
+setInterval(() => {
+  sampleBatteryPct().catch((e) => console.error('Battery % sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleBatteryPct().catch((e) => console.error('Battery % sample error:', e.message)), 9000);
+
 // Opt-in per rule (rule.notifyOnTrigger), not global - some automations are minor enough that
 // a notification every time would just be noise. Reuses the same notify-service the grid-loss
 // feature already uses, so there's one place the user configures "where do notifications go."
@@ -2125,6 +2199,8 @@ const ALL_DATA_FILES = [
   '/data/appliance-daily-energy.json',
   '/data/appliance-energy-history.json',
   '/data/generator-log.json',
+  '/data/battery-pct-today.json',
+  '/data/battery-pct-history.json',
   '/data/eskom-cache.json',
   '/data/grid-state.json',
 ];

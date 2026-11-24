@@ -1,5 +1,5 @@
 name: "Solar"
-version: "1.11.0"
+version: "1.13.0"
 slug: "solar"
 description: "Isolated test copy of Power Dashboard for trying out new features (currently: WebSocket-based inverter model detection) without risking the main install's data"
 url: "https://github.com/JonPallatte/power-dashbaord"

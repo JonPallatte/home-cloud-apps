@@ -116,6 +116,7 @@ const DEFAULT_SETTINGS = {
   hideLimitsCard: false,
   hideFaultsCard: false,
   hideClippingCards: false,
+  hideBatteryPctDailyCard: false,
   hideWeatherForecastCard: false,
   hideGenerationHistoryCard: false,
   hideHourlyPatternCard: false,
@@ -476,6 +477,7 @@ const HIDE_TOGGLE_GROUPS = [
       { key: 'hideLimitsCard', label: 'SNA5000 input limits', desc: 'The power/current/voltage bars against the stated inverter specs.' },
       { key: 'hideFaultsCard', label: 'Faults & warnings', desc: 'The active-code card plus last-fault-on-record, if configured.' },
       { key: 'hideClippingCards', label: 'Clipping tracking', desc: "Today's clipping minutes plus the previous-days chart." },
+      { key: 'hideBatteryPctDailyCard', label: 'Daily battery % dropped-to/ended-at', desc: 'Per-day chart of the lowest SOC reached and what it ended at after solar yield.' },
       { key: 'hideVoltagePvHistoryCard', label: 'Voltage & PV history chart', desc: 'A rolling time series of PV1/PV2 wattage and voltage, not just daily totals.' },
       { key: 'hideEventLogCard', label: 'Event log', desc: 'Faults/warnings becoming active or clearing, notifications sent, and detected wattage/voltage spikes.' },
       { key: 'hideApplianceEnergyCard', label: 'Per-appliance daily usage', desc: "Today's kWh and the previous-days chart, for every appliance with a wattage sensor plus any entity added to track." },
@@ -1011,6 +1013,7 @@ export default function PowerDashboard() {
   const [voltagePvHistory, setVoltagePvHistory] = useState([]);
   const [applianceEnergy, setApplianceEnergy] = useState({ today: {}, history: {} });
   const [trackedEntities, setTrackedEntities] = useState({});
+  const [batteryPctDaily, setBatteryPctDaily] = useState({ today: null, history: {} });
   const [newTrackedLabel, setNewTrackedLabel] = useState('');
   const [newTrackedEntity, setNewTrackedEntity] = useState('');
   const [generatorPowerEntity, setGeneratorPowerEntity] = useState('');
@@ -1195,6 +1198,22 @@ export default function PowerDashboard() {
     setTrackedEntities((prev) => ({ ...prev, [key]: { label: newTrackedLabel.trim(), powerEntity: newTrackedEntity.trim() } }));
     setNewTrackedLabel('');
     setNewTrackedEntity('');
+  }
+
+  function autoDetectEnergyEntities() {
+    const alreadyTracked = new Set([
+      ...Object.values(appliances).map((a) => a.powerEntity).filter(Boolean),
+      ...Object.values(trackedEntities).map((t) => t.powerEntity).filter(Boolean),
+    ]);
+    const matches = sensorEntities.filter((s) => s.entity_id.toLowerCase().includes('energy') && !alreadyTracked.has(s.entity_id));
+    if (matches.length === 0) return;
+    setTrackedEntities((prev) => {
+      const next = { ...prev };
+      matches.forEach((s, i) => {
+        next[`tracked_auto_${Date.now()}_${i}`] = { label: s.friendly_name, powerEntity: s.entity_id };
+      });
+      return next;
+    });
   }
 
   function removeTrackedEntity(key) {
@@ -1529,6 +1548,25 @@ export default function PowerDashboard() {
     }
     fetchGeneratorLog();
     const interval = setInterval(fetchGeneratorLog, 2 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Daily battery % dropped-to/ended-at - 10 min cadence, matching the backend's own sampling.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchBatteryPctDaily() {
+      try {
+        const res = await fetch('api/battery-pct-history');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) setBatteryPctDaily({ today: data.today || null, history: data.history || {} });
+      } catch (e) {}
+    }
+    fetchBatteryPctDaily();
+    const interval = setInterval(fetchBatteryPctDaily, 10 * 60 * 1000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -3625,6 +3663,47 @@ export default function PowerDashboard() {
           </div>
         )}
 
+        {Object.keys(batteryPctDaily.history).length > 0 && !settings.hideBatteryPctDailyCard && (() => {
+          const rows = Object.entries(batteryPctDaily.history)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([date, d]) => ({ date: date.slice(5), min: d.min, end: d.end }));
+          return (
+            <div className="card fade-card" style={{ animationDelay: '0.355s' }}>
+              <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Daily battery %: dropped to / ended at</div>
+              <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 12 }}>
+                The lowest state of charge reached each day (typically overnight, before solar starts recharging it) against what
+                it had recovered to by the time that day's reading last updated - a quick visual for how well each day's solar
+                yield kept up with overnight draw.
+              </div>
+              {batteryPctDaily.today && (
+                <div style={{ display: 'flex', gap: 16, marginBottom: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 10, color: C.textFaint }}>Today's low so far</div>
+                    <div style={{ fontSize: 18, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, color: C.coral }}>{Math.round(batteryPctDaily.today.min)}%</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: C.textFaint }}>Most recent reading</div>
+                    <div style={{ fontSize: 18, fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, color: C.teal }}>{Math.round(batteryPctDaily.today.end)}%</div>
+                  </div>
+                </div>
+              )}
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={rows}>
+                  <XAxis dataKey="date" tick={{ fontSize: 10, fill: C.textFaint }} />
+                  <YAxis tick={{ fontSize: 10, fill: C.textFaint }} unit="%" width={40} domain={[0, 100]} />
+                  <Tooltip
+                    contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }}
+                    labelStyle={{ color: C.textPrimary }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar dataKey="min" name="Dropped to" fill={C.coral} radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="end" name="Ended at" fill={C.teal} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          );
+        })()}
+
         {voltagePvHistory.length > 1 && !settings.hideVoltagePvHistoryCard && (
           <div className="card fade-card" style={{ animationDelay: '0.36s' }}>
             <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Voltage & PV history</div>
@@ -3746,33 +3825,49 @@ export default function PowerDashboard() {
                 estimate, icon, scheduling) just to watch it.
               </div>
 
-              {Object.keys(trackedEntities).length > 0 && (
-                <div style={{ marginBottom: 10 }}>
-                  {Object.entries(trackedEntities).map(([key, t]) => (
-                    <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, padding: '4px 0' }}>
-                      <span style={{ color: C.textSecondary }}>{t.label} <span style={{ color: C.textFaint }}>({t.powerEntity})</span></span>
-                      <button onClick={() => removeTrackedEntity(key)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>
-                        <Trash2 size={13} color={C.textFaint} />
-                      </button>
+              <details style={{ marginBottom: 14 }}>
+                <summary style={{ cursor: 'pointer', fontSize: 12, color: C.teal, padding: '4px 0' }}>
+                  Manage tracked entities ({Object.values(appliances).filter((a) => a.powerEntity).length + Object.keys(trackedEntities).length})
+                </summary>
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    onClick={autoDetectEnergyEntities}
+                    style={{ fontSize: 11, padding: '6px 12px', borderRadius: 6, border: `1px solid ${C.teal}`, background: C.tealTint, color: C.teal, cursor: 'pointer', fontWeight: 700, marginBottom: 10 }}
+                  >
+                    Auto-detect Sonoff energy sensors
+                  </button>
+                  <div style={{ fontSize: 10, color: C.textFaint, marginBottom: 10 }}>
+                    Adds every entity whose id contains "energy" that isn't already tracked - a quick starting point, not a guarantee
+                    every match is actually what you want; remove any that don't belong below.
+                  </div>
+
+                  {Object.keys(trackedEntities).length > 0 && (
+                    <div style={{ marginBottom: 10 }}>
+                      {Object.entries(trackedEntities).map(([key, t]) => (
+                        <div key={key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, padding: '4px 0' }}>
+                          <span style={{ color: C.textSecondary }}>{t.label} <span style={{ color: C.textFaint }}>({t.powerEntity})</span></span>
+                          <button onClick={() => removeTrackedEntity(key)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>
+                            <Trash2 size={13} color={C.textFaint} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                    <input className="txt-input" style={{ width: 140, fontSize: 11 }} placeholder="Label (e.g. Fish tank)" value={newTrackedLabel} onChange={(e) => setNewTrackedLabel(e.target.value)} />
+                    <input className="txt-input" style={{ flex: 1, minWidth: 160, fontSize: 11 }} list="sensor-entity-options" placeholder="Type to search your entities..." value={newTrackedEntity} onChange={(e) => setNewTrackedEntity(e.target.value)} />
+                    <button onClick={addTrackedEntity} style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, border: 'none', background: C.teal, color: C.bg, fontWeight: 700, cursor: 'pointer' }}>Add</button>
+                  </div>
+
+                  {todayEntries.map((e) => (
+                    <div key={e.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '6px 0', borderTop: `1px solid ${C.border}` }}>
+                      <span style={{ color: C.textPrimary }}>{e.label}</span>
+                      <span style={{ fontFamily: "'JetBrains Mono', monospace", color: C.textSecondary }}>{round1(e.kwh)} kWh</span>
                     </div>
                   ))}
                 </div>
-              )}
-              <details style={{ marginBottom: 14 }}>
-                <summary style={{ cursor: 'pointer', fontSize: 11, color: C.teal }}>Add an entity to track</summary>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-                  <input className="txt-input" style={{ width: 140, fontSize: 11 }} placeholder="Label (e.g. Fish tank)" value={newTrackedLabel} onChange={(e) => setNewTrackedLabel(e.target.value)} />
-                  <input className="txt-input" style={{ flex: 1, minWidth: 160, fontSize: 11 }} list="sensor-entity-options" placeholder="Type to search your entities..." value={newTrackedEntity} onChange={(e) => setNewTrackedEntity(e.target.value)} />
-                  <button onClick={addTrackedEntity} style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, border: 'none', background: C.teal, color: C.bg, fontWeight: 700, cursor: 'pointer' }}>Add</button>
-                </div>
               </details>
 
-              {todayEntries.map((e) => (
-                <div key={e.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '6px 0', borderTop: `1px solid ${C.border}` }}>
-                  <span style={{ color: C.textPrimary }}>{e.label}</span>
-                  <span style={{ fontFamily: "'JetBrains Mono', monospace", color: C.textSecondary }}>{round1(e.kwh)} kWh</span>
-                </div>
-              ))}
               {historyRows.length > 0 && (
                 <>
                   <div style={{ fontSize: 11, color: C.textFaint, marginTop: 14, marginBottom: 4 }}>Previous days</div>
