@@ -1430,6 +1430,114 @@ app.get('/api/battery-pct-history', (req, res) => {
   res.json({ today: loadBatteryPctToday(), history: loadBatteryPctHistory() });
 });
 
+// --- Home Assistant long-term statistics backfill (per-appliance usage) ---
+// Kept entirely separate from the app's own sampled appliance-energy-history.json, never
+// merged into it - a deliberate "two views, pick which to look at" design rather than this
+// silently overwriting or blending with the other. The REST history endpoint only keeps ~10
+// days by default and wouldn't give a useful backfill; long-term statistics (what the Energy
+// dashboard itself uses) are kept indefinitely but are WebSocket-only, no REST equivalent exists
+// for them, hence routing through haWebSocketRequest rather than fetchEntityState here.
+//
+// Home Assistant's own "sum" statistic is DESIGNED to already account for the underlying meter
+// resetting (a device power-cycling, state going back to 0) - the energy dashboard itself relies
+// on this, so a plain difference between two days' sum is the normal, correct way to get a
+// day's kWh. The real, documented risk is different: if the source entity went offline and came
+// back with a bad reading, HA's own sum can get corrupted at that exact point and the error
+// then rides along in every later value, since sum is cumulative. There's no way to detect that
+// with certainty from the numbers alone, so instead of silently trusting every value, any day
+// whose delta is a large outlier against the entity's own other days gets flagged for a person
+// to actually look at, rather than quietly backfilled as if it were certainly correct.
+const HA_SOURCED_ENERGY_FILE = '/data/ha-sourced-energy-history.json';
+const OUTLIER_RATIO_THRESHOLD = 8; // a day more than 8x the median gets flagged, not hidden
+
+function loadHaSourcedEnergy() {
+  try {
+    return JSON.parse(fs.readFileSync(HA_SOURCED_ENERGY_FILE, 'utf8'));
+  } catch (e) {
+    return {}; // { [entityKey]: { [date]: { kwh, flagged } } }
+  }
+}
+function saveHaSourcedEnergy(data) {
+  fs.mkdirSync(path.dirname(HA_SOURCED_ENERGY_FILE), { recursive: true });
+  fs.writeFileSync(HA_SOURCED_ENERGY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/ha-sourced-energy-history', (req, res) => {
+  res.json(loadHaSourcedEnergy());
+});
+
+function median(values) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+// Fetches long-term statistics for one entity over the given number of past days, converts the
+// cumulative "sum" readings into per-day kWh deltas, and flags any day whose delta is a large
+// outlier against the entity's own other days. Returns a PREVIEW only - nothing is saved here.
+async function previewHaEnergyBackfill(haEntityId, days) {
+  const tz = await getHaTimezone(process.env.SUPERVISOR_TOKEN);
+  const endTime = new Date();
+  const startTime = new Date(endTime.getTime() - (days + 1) * 24 * 3600 * 1000); // one extra day back, for a baseline to diff the first real day against
+
+  const [result] = await haWebSocketRequest([{
+    type: 'history/statistics_during_period',
+    start_time: startTime.toISOString(),
+    end_time: endTime.toISOString(),
+    statistic_ids: [haEntityId],
+    period: 'day',
+    types: ['sum'],
+  }], { timeoutMs: 15000 });
+
+  const points = (result && result[haEntityId]) || [];
+  if (points.length < 2) {
+    return { error: 'Not enough long-term statistics returned for this entity - it may not be tracked as an energy statistic in Home Assistant, or may not have history going back this far.' };
+  }
+
+  const daily = [];
+  for (let i = 1; i < points.length; i++) {
+    const prevSum = points[i - 1].sum;
+    const curSum = points[i].sum;
+    if (prevSum == null || curSum == null) continue;
+    const delta = Math.round((curSum - prevSum) * 100) / 100;
+    daily.push({ date: localDateString(tz, new Date(points[i].start)), kwh: delta });
+  }
+
+  const med = median(daily.map((d) => Math.abs(d.kwh)));
+  const flagged = daily.map((d) => ({
+    ...d,
+    flagged: med > 0 && Math.abs(d.kwh) > med * OUTLIER_RATIO_THRESHOLD,
+  }));
+
+  return { days: flagged };
+}
+
+app.post('/api/ha-energy-backfill/preview', async (req, res) => {
+  const { haEntityId, days } = req.body || {};
+  if (!haEntityId || !days) return res.status(400).json({ error: 'haEntityId and days are required.' });
+  try {
+    const result = await previewHaEnergyBackfill(haEntityId, Math.min(days, 365));
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Commits a previously-previewed set of days into the separate HA-sourced store - never into
+// the app's own appliance-energy-history.json, by design.
+app.post('/api/ha-energy-backfill/commit', (req, res) => {
+  const { entityKey, days } = req.body || {};
+  if (!entityKey || !Array.isArray(days)) return res.status(400).json({ error: 'entityKey and days are required.' });
+  const store = loadHaSourcedEnergy();
+  store[entityKey] = store[entityKey] || {};
+  days.forEach((d) => {
+    store[entityKey][d.date] = { kwh: d.kwh, flagged: !!d.flagged };
+  });
+  saveHaSourcedEnergy(store);
+  res.json({ ok: true });
+});
+
 async function sampleBatteryPct() {
   const token = process.env.SUPERVISOR_TOKEN;
   if (!token) return;
@@ -2201,6 +2309,7 @@ const ALL_DATA_FILES = [
   '/data/generator-log.json',
   '/data/battery-pct-today.json',
   '/data/battery-pct-history.json',
+  '/data/ha-sourced-energy-history.json',
   '/data/eskom-cache.json',
   '/data/grid-state.json',
 ];

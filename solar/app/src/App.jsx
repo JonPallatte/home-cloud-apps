@@ -1014,6 +1014,10 @@ export default function PowerDashboard() {
   const [applianceEnergy, setApplianceEnergy] = useState({ today: {}, history: {} });
   const [trackedEntities, setTrackedEntities] = useState({});
   const [batteryPctDaily, setBatteryPctDaily] = useState({ today: null, history: {} });
+  const [energyViewMode, setEnergyViewMode] = useState('mine'); // 'mine' | 'ha'
+  const [haSourcedEnergy, setHaSourcedEnergy] = useState({});
+  const [haBackfillDays, setHaBackfillDays] = useState('30');
+  const [haBackfillPreview, setHaBackfillPreview] = useState({}); // { [entityKey]: { days, loading, error } }
   const [newTrackedLabel, setNewTrackedLabel] = useState('');
   const [newTrackedEntity, setNewTrackedEntity] = useState('');
   const [generatorPowerEntity, setGeneratorPowerEntity] = useState('');
@@ -1572,6 +1576,65 @@ export default function PowerDashboard() {
       clearInterval(interval);
     };
   }, []);
+
+  // HA-sourced energy history - kept entirely separate from the app's own appliance-energy
+  // tracking, never merged; this is just the "Home Assistant's history" view's data source.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchHaSourcedEnergy() {
+      try {
+        const res = await fetch('api/ha-sourced-energy-history');
+        if (!res.ok || cancelled) return;
+        setHaSourcedEnergy(await res.json());
+      } catch (e) {}
+    }
+    fetchHaSourcedEnergy();
+    const interval = setInterval(fetchHaSourcedEnergy, 5 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  async function previewHaBackfill(entityKey, haEntityId) {
+    setHaBackfillPreview((prev) => ({ ...prev, [entityKey]: { loading: true } }));
+    try {
+      const res = await fetch('api/ha-energy-backfill/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ haEntityId, days: Number(haBackfillDays) || 30 }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        setHaBackfillPreview((prev) => ({ ...prev, [entityKey]: { error: data.error || 'Preview failed.' } }));
+        return;
+      }
+      setHaBackfillPreview((prev) => ({ ...prev, [entityKey]: { days: data.days } }));
+    } catch (e) {
+      setHaBackfillPreview((prev) => ({ ...prev, [entityKey]: { error: 'Preview failed.' } }));
+    }
+  }
+
+  async function commitHaBackfill(entityKey) {
+    const preview = haBackfillPreview[entityKey];
+    if (!preview || !preview.days) return;
+    try {
+      const res = await fetch('api/ha-energy-backfill/commit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entityKey, days: preview.days }),
+      });
+      if (res.ok) {
+        setHaBackfillPreview((prev) => {
+          const next = { ...prev };
+          delete next[entityKey];
+          return next;
+        });
+        const refreshed = await fetch('api/ha-sourced-energy-history');
+        if (refreshed.ok) setHaSourcedEnergy(await refreshed.json());
+      }
+    } catch (e) {}
+  }
 
   // Auto-fills the 4-day forecast from a real weather API - this only ever needed manual
   // entry because the original sandboxed environment blocked outbound calls; that limitation
@@ -3812,10 +3875,28 @@ export default function PowerDashboard() {
           const todayEntries = Object.entries(applianceEnergy.today)
             .map(([key, v]) => ({ key, label: resolveLabel(key), kwh: v.kwh }))
             .sort((a, b) => b.kwh - a.kwh);
-          const allKeys = Array.from(new Set(Object.values(applianceEnergy.history).flatMap((day) => Object.keys(day))));
-          const historyRows = Object.entries(applianceEnergy.history)
+
+          const mineAllKeys = Array.from(new Set(Object.values(applianceEnergy.history).flatMap((day) => Object.keys(day))));
+          const mineHistoryRows = Object.entries(applianceEnergy.history)
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([date, day]) => ({ date: date.slice(5), ...day }));
+
+          const haAllKeys = Object.keys(haSourcedEnergy);
+          const haDatesSet = new Set(haAllKeys.flatMap((key) => Object.keys(haSourcedEnergy[key])));
+          const haHistoryRows = Array.from(haDatesSet).sort().map((date) => {
+            const row = { date: date.slice(5) };
+            haAllKeys.forEach((key) => { row[key] = (haSourcedEnergy[key][date] && haSourcedEnergy[key][date].kwh) || 0; });
+            return row;
+          });
+          const haFlaggedCount = haAllKeys.reduce((sum, key) => sum + Object.values(haSourcedEnergy[key]).filter((d) => d.flagged).length, 0);
+
+          const allKeys = energyViewMode === 'mine' ? mineAllKeys : haAllKeys;
+          const historyRows = energyViewMode === 'mine' ? mineHistoryRows : haHistoryRows;
+          const trackableEntities = [
+            ...Object.entries(appliances).filter(([, a]) => a.powerEntity).map(([key, a]) => ({ key, label: a.label, powerEntity: a.powerEntity })),
+            ...Object.entries(trackedEntities).map(([key, t]) => ({ key, label: t.label, powerEntity: t.powerEntity })),
+          ];
+
           return (
             <div className="card fade-card" style={{ animationDelay: '0.38s' }}>
               <div style={{ fontSize: 12, color: C.textSecondary, marginBottom: 4 }}>Per-appliance daily usage</div>
@@ -3825,6 +3906,78 @@ export default function PowerDashboard() {
                 estimate, icon, scheduling) just to watch it.
               </div>
 
+              <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+                {[{ id: 'mine', label: 'My tracking' }, { id: 'ha', label: "Home Assistant's history" }].map((v) => (
+                  <button
+                    key={v.id}
+                    onClick={() => setEnergyViewMode(v.id)}
+                    style={{ fontSize: 11, fontWeight: 700, padding: '6px 12px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${energyViewMode === v.id ? C.teal : C.border}`, background: energyViewMode === v.id ? C.tealTint : 'transparent', color: energyViewMode === v.id ? C.teal : C.textFaint }}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+
+              {energyViewMode === 'ha' && (
+                <div style={{ marginBottom: 14, padding: 10, background: C.panelAlt, borderRadius: 10 }}>
+                  <div style={{ fontSize: 11, color: C.textFaint, lineHeight: 1.5, marginBottom: 10 }}>
+                    Pulled from Home Assistant's own long-term statistics (what its Energy dashboard uses), kept completely
+                    separate from "My tracking" above - nothing here ever overwrites or merges with that. A day flagged below is
+                    a large outlier against that entity's own other days - a known Home Assistant issue is a sensor briefly going
+                    offline and coming back with a corrupted cumulative value, so review a flagged day before trusting it rather
+                    than assuming it's accurate.
+                    {haFlaggedCount > 0 && <span style={{ color: C.amber, fontWeight: 700 }}> {haFlaggedCount} day{haFlaggedCount === 1 ? '' : 's'} currently flagged for review.</span>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 10 }}>
+                    <span style={{ fontSize: 11, color: C.textFaint }}>Pull the last</span>
+                    <input type="number" className="kwh-input" style={{ width: 60 }} value={haBackfillDays} onChange={(e) => setHaBackfillDays(e.target.value)} />
+                    <span style={{ fontSize: 11, color: C.textFaint }}>days, for:</span>
+                  </div>
+                  {trackableEntities.length === 0 && <div style={{ fontSize: 11, color: C.textFaint }}>No appliances or tracked entities with a wattage sensor configured yet.</div>}
+                  {trackableEntities.map((t) => {
+                    const preview = haBackfillPreview[t.key];
+                    return (
+                      <div key={t.key} style={{ marginBottom: 10, paddingTop: 10, borderTop: `1px solid ${C.border}` }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: 12, color: C.textPrimary }}>{t.label}</span>
+                          <button
+                            onClick={() => previewHaBackfill(t.key, t.powerEntity)}
+                            disabled={preview && preview.loading}
+                            style={{ fontSize: 11, padding: '5px 10px', borderRadius: 6, border: `1px solid ${C.teal}`, background: C.tealTint, color: C.teal, cursor: 'pointer', fontWeight: 700 }}
+                          >
+                            {preview && preview.loading ? 'Pulling...' : 'Pull from Home Assistant'}
+                          </button>
+                        </div>
+                        {preview && preview.error && <div style={{ fontSize: 11, color: C.coral, marginTop: 6 }}>{preview.error}</div>}
+                        {preview && preview.days && (
+                          <div style={{ marginTop: 8 }}>
+                            <div style={{ fontSize: 11, color: C.textFaint, marginBottom: 6 }}>
+                              {preview.days.length} day{preview.days.length === 1 ? '' : 's'} found
+                              {preview.days.some((d) => d.flagged) && <span style={{ color: C.amber }}> - {preview.days.filter((d) => d.flagged).length} flagged, review before saving</span>}
+                            </div>
+                            <div style={{ maxHeight: 140, overflowY: 'auto', marginBottom: 8 }}>
+                              {preview.days.map((d) => (
+                                <div key={d.date} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, padding: '3px 0', color: d.flagged ? C.amber : C.textSecondary }}>
+                                  <span>{d.date}{d.flagged ? ' (flagged)' : ''}</span>
+                                  <span style={{ fontFamily: "'JetBrains Mono', monospace" }}>{d.kwh} kWh</span>
+                                </div>
+                              ))}
+                            </div>
+                            <button
+                              onClick={() => commitHaBackfill(t.key)}
+                              style={{ fontSize: 12, padding: '6px 12px', borderRadius: 6, border: 'none', background: C.teal, color: C.bg, fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Save this to Home Assistant's history view
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {energyViewMode === 'mine' && (
               <details style={{ marginBottom: 14 }}>
                 <summary style={{ cursor: 'pointer', fontSize: 12, color: C.teal, padding: '4px 0' }}>
                   Manage tracked entities ({Object.values(appliances).filter((a) => a.powerEntity).length + Object.keys(trackedEntities).length})
@@ -3867,10 +4020,13 @@ export default function PowerDashboard() {
                   ))}
                 </div>
               </details>
+              )}
 
               {historyRows.length > 0 && (
                 <>
-                  <div style={{ fontSize: 11, color: C.textFaint, marginTop: 14, marginBottom: 4 }}>Previous days</div>
+                  <div style={{ fontSize: 11, color: C.textFaint, marginTop: 14, marginBottom: 4 }}>
+                    Previous days {energyViewMode === 'ha' ? '(from Home Assistant)' : ''}
+                  </div>
                   <ResponsiveContainer width="100%" height={200}>
                     <BarChart data={historyRows}>
                       <XAxis dataKey="date" tick={{ fontSize: 10, fill: C.textFaint }} />
