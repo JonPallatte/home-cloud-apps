@@ -1576,6 +1576,92 @@ setInterval(() => {
 }, 15 * 60 * 1000);
 setTimeout(() => sampleBatteryPct().catch((e) => console.error('Battery % sample error:', e.message)), 9000);
 
+// --- Daily grid import tracker ---
+// Same commit-before-reset day-rollover pattern as the other daily trackers in this file,
+// reusing haConfig.gridImportPower (the same entity already configured for the live "Grid"
+// card) rather than asking for a new one. Integrated trapezoidally, same approach as the
+// whole-system and per-appliance daily usage trackers.
+const GRID_IMPORT_TODAY_FILE = '/data/grid-import-today.json';
+const GRID_IMPORT_HISTORY_FILE = '/data/grid-import-history.json';
+const GRID_IMPORT_HISTORY_MAX_DAYS = 90; // comfortably more than the 30 days the card needs
+
+function loadGridImportToday() {
+  try {
+    return JSON.parse(fs.readFileSync(GRID_IMPORT_TODAY_FILE, 'utf8'));
+  } catch (e) {
+    return null; // { date, kwh, lastSampleAt }
+  }
+}
+function saveGridImportToday(data) {
+  fs.mkdirSync(path.dirname(GRID_IMPORT_TODAY_FILE), { recursive: true });
+  fs.writeFileSync(GRID_IMPORT_TODAY_FILE, JSON.stringify(data));
+}
+function loadGridImportHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(GRID_IMPORT_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {}; // { [date]: kwh }
+  }
+}
+function saveGridImportHistory(data) {
+  fs.mkdirSync(path.dirname(GRID_IMPORT_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(GRID_IMPORT_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/grid-import-history', (req, res) => {
+  const today = loadGridImportToday();
+  const history = loadGridImportHistory();
+  const last30 = Object.entries(history)
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, 30)
+    .reduce((sum, [, kwh]) => sum + kwh, 0);
+  res.json({ today, history, last30DaysKwh: Math.round((last30 + (today ? today.kwh : 0)) * 100) / 100 });
+});
+
+async function sampleGridImport() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig || !haLive.haConfig.gridImportPower) return;
+
+  const watts = await fetchEntityState(token, haLive.haConfig.gridImportPower);
+  if (watts == null) return;
+
+  const tz = await getHaTimezone(token);
+  const today = localDateString(tz, new Date());
+  const current = loadGridImportToday();
+  const now = Date.now();
+
+  if (!current || current.date !== today) {
+    if (current && current.date && current.kwh > 0) {
+      const history = loadGridImportHistory();
+      history[current.date] = Math.round(current.kwh * 100) / 100;
+      const dates = Object.keys(history).sort();
+      if (dates.length > GRID_IMPORT_HISTORY_MAX_DAYS) {
+        dates.slice(0, dates.length - GRID_IMPORT_HISTORY_MAX_DAYS).forEach((d) => delete history[d]);
+      }
+      saveGridImportHistory(history);
+    }
+    saveGridImportToday({ date: today, kwh: 0, lastSampleAt: now });
+    return;
+  }
+
+  const hoursElapsed = (now - current.lastSampleAt) / 3600000;
+  const addedKwh = hoursElapsed > 0 && hoursElapsed < 0.5 ? (watts / 1000) * hoursElapsed : 0;
+  saveGridImportToday({ date: today, kwh: current.kwh + Math.max(0, addedKwh), lastSampleAt: now });
+}
+
+setInterval(() => {
+  sampleGridImport().catch((e) => console.error('Grid import sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => sampleGridImport().catch((e) => console.error('Grid import sample error:', e.message)), 11000);
+
 // Opt-in per rule (rule.notifyOnTrigger), not global - some automations are minor enough that
 // a notification every time would just be noise. Reuses the same notify-service the grid-loss
 // feature already uses, so there's one place the user configures "where do notifications go."
@@ -2310,6 +2396,8 @@ const ALL_DATA_FILES = [
   '/data/battery-pct-today.json',
   '/data/battery-pct-history.json',
   '/data/ha-sourced-energy-history.json',
+  '/data/grid-import-today.json',
+  '/data/grid-import-history.json',
   '/data/eskom-cache.json',
   '/data/grid-state.json',
 ];

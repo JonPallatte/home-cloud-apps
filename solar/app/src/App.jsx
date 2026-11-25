@@ -1015,6 +1015,7 @@ export default function PowerDashboard() {
   const [trackedEntities, setTrackedEntities] = useState({});
   const [batteryPctDaily, setBatteryPctDaily] = useState({ today: null, history: {} });
   const [energyViewMode, setEnergyViewMode] = useState('mine'); // 'mine' | 'ha'
+  const [gridImportData, setGridImportData] = useState({ today: null, last30DaysKwh: null });
   const [haSourcedEnergy, setHaSourcedEnergy] = useState({});
   const [haBackfillDays, setHaBackfillDays] = useState('30');
   const [haBackfillPreview, setHaBackfillPreview] = useState({}); // { [entityKey]: { days, loading, error } }
@@ -1571,6 +1572,25 @@ export default function PowerDashboard() {
     }
     fetchBatteryPctDaily();
     const interval = setInterval(fetchBatteryPctDaily, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Grid import, last 30 days.
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchGridImport() {
+      try {
+        const res = await fetch('api/grid-import-history');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) setGridImportData({ today: data.today || null, last30DaysKwh: data.last30DaysKwh });
+      } catch (e) {}
+    }
+    fetchGridImport();
+    const interval = setInterval(fetchGridImport, 10 * 60 * 1000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -3113,6 +3133,14 @@ export default function PowerDashboard() {
                 </div>
               )}
             </div>
+            {gridImportData.last30DaysKwh != null && (
+              <div className="card fade-card" style={{ animationDelay: '0.1777s', padding: 16 }}>
+                <div style={{ fontSize: 11, color: C.textFaint, marginBottom: 6 }}>Grid import (30d)</div>
+                <div style={{ fontSize: 20, fontWeight: 800, fontFamily: "'JetBrains Mono', monospace", color: C.textPrimary }}>
+                  {round1(gridImportData.last30DaysKwh)} kWh
+                </div>
+              </div>
+            )}
           </div>
         )}
 
