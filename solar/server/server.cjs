@@ -1662,6 +1662,54 @@ setInterval(() => {
 }, 15 * 60 * 1000);
 setTimeout(() => sampleGridImport().catch((e) => console.error('Grid import sample error:', e.message)), 11000);
 
+// --- Publishing live readings back to Home Assistant as real sensor entities ---
+// This is the prerequisite step for getting Solar's data anywhere outside this app - any other
+// HA automation or dashboard, and the foundation a Matter/HomeKit bridge (Homebridge, say) would
+// read from, since classic HomeKit's own protocol has no power/energy characteristics at all,
+// and a from-scratch Matter device isn't realistic to build inside this app's own backend.
+async function publishSolarEntity(token, entityId, state, attributes) {
+  try {
+    await fetch(`http://supervisor/core/api/states/${entityId}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state, attributes }),
+    });
+  } catch (e) {
+    console.error(`Failed to publish ${entityId}:`, e.message);
+  }
+}
+
+async function publishSolarToHa() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const cfg = haLive.haConfig;
+
+  const pv1 = await fetchEntityState(token, cfg.pv1Power);
+  const pv2 = await fetchEntityState(token, cfg.pv2Power);
+  const pvTotal = (pv1 || 0) + (pv2 || 0);
+  const batterySoc = await fetchEntityState(token, cfg.batterySoc);
+  const loadPower = await fetchEntityState(token, cfg.loadPower);
+
+  await publishSolarEntity(token, 'sensor.solar_app_pv_total_power', Math.round(pvTotal), { unit_of_measurement: 'W', friendly_name: 'Solar App PV Total Power', device_class: 'power', state_class: 'measurement' });
+  if (pv1 != null) await publishSolarEntity(token, 'sensor.solar_app_pv1_power', Math.round(pv1), { unit_of_measurement: 'W', friendly_name: 'Solar App PV1 Power', device_class: 'power', state_class: 'measurement' });
+  if (pv2 != null) await publishSolarEntity(token, 'sensor.solar_app_pv2_power', Math.round(pv2), { unit_of_measurement: 'W', friendly_name: 'Solar App PV2 Power', device_class: 'power', state_class: 'measurement' });
+  if (batterySoc != null) await publishSolarEntity(token, 'sensor.solar_app_battery_soc', Math.round(batterySoc), { unit_of_measurement: '%', friendly_name: 'Solar App Battery SOC', device_class: 'battery', state_class: 'measurement' });
+  if (loadPower != null) await publishSolarEntity(token, 'sensor.solar_app_load_power', Math.round(loadPower), { unit_of_measurement: 'W', friendly_name: 'Solar App Load Power', device_class: 'power', state_class: 'measurement' });
+}
+
+setInterval(() => {
+  publishSolarToHa().catch((e) => console.error('Publish solar to HA error:', e.message));
+}, 60 * 1000); // faster than most other trackers here - this is meant to feed live dashboards/automations, not a daily summary
+setTimeout(() => publishSolarToHa().catch((e) => console.error('Publish solar to HA error:', e.message)), 13000);
+
 // Opt-in per rule (rule.notifyOnTrigger), not global - some automations are minor enough that
 // a notification every time would just be noise. Reuses the same notify-service the grid-loss
 // feature already uses, so there's one place the user configures "where do notifications go."
