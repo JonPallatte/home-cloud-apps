@@ -1047,6 +1047,16 @@ async function sampleVoltagePvHistory() {
   const pv2Power = await fetchEntityState(token, haLive.haConfig.pv2Power);
   const pv1Voltage = await fetchEntityState(token, haLive.haConfig.pv1Voltage);
   const pv2Voltage = await fetchEntityState(token, haLive.haConfig.pv2Voltage);
+  // Load and battery flow added here (not a separate sampler) so the 24h pattern chart - PV
+  // ramping up at sunrise, load running through the day, battery taking over overnight, PV
+  // resuming the next morning - comes from one enriched time series rather than a second poll
+  // cycle against the same entities.
+  const loadPower = await fetchEntityState(token, haLive.haConfig.loadPower);
+  const batteryDischargePower = await fetchEntityState(token, haLive.haConfig.batteryDischargePower);
+  const batteryChargePower = await fetchEntityState(token, haLive.haConfig.batteryChargePower);
+  // One signed value is easier to chart than two always-positive ones: positive = discharging,
+  // negative = charging, matching the sign convention already used for the live battery tile.
+  const batteryNetPower = (batteryDischargePower || 0) - (batteryChargePower || 0);
 
   const history = loadVoltagePvHistory();
   const previous = history.length > 0 ? history[history.length - 1] : null;
@@ -1056,7 +1066,7 @@ async function sampleVoltagePvHistory() {
   if (pv1Spike) logEvent('spike', pv1Spike);
   if (pv2Spike) logEvent('spike', pv2Spike);
 
-  history.push({ time: new Date().toISOString(), pv1Power, pv2Power, pv1Voltage, pv2Voltage });
+  history.push({ time: new Date().toISOString(), pv1Power, pv2Power, pv1Voltage, pv2Voltage, loadPower, batteryNetPower });
   const trimmed = history.length > VOLTAGE_PV_HISTORY_MAX_SAMPLES ? history.slice(history.length - VOLTAGE_PV_HISTORY_MAX_SAMPLES) : history;
   saveVoltagePvHistory(trimmed);
 }
@@ -1575,6 +1585,117 @@ setInterval(() => {
   sampleBatteryPct().catch((e) => console.error('Battery % sample error:', e.message));
 }, 15 * 60 * 1000);
 setTimeout(() => sampleBatteryPct().catch((e) => console.error('Battery % sample error:', e.message)), 9000);
+
+// --- Daily power-flow tracker: battery usage, solar-direct usage, peak load ---
+// One combined tracker rather than three separate ones, same day-rollover commit pattern as the
+// other daily trackers. "Solar-direct kWh" (how much of that day's load was covered directly by
+// solar, as opposed to battery or grid) is a genuine approximation - min(pv, load) integrated
+// over time, the common approach used by self-consumption calculations generally, but it can't
+// perfectly reflect the inverter's own internal allocation logic moment to moment. Labeled as an
+// estimate in the UI rather than presented as an exact measurement.
+const POWER_FLOW_TODAY_FILE = '/data/power-flow-today.json';
+const POWER_FLOW_HISTORY_FILE = '/data/power-flow-history.json';
+const POWER_FLOW_HISTORY_MAX_DAYS = 400; // comfortably over a year, for the seasonal/calendar view
+
+function loadPowerFlowToday() {
+  try {
+    return JSON.parse(fs.readFileSync(POWER_FLOW_TODAY_FILE, 'utf8'));
+  } catch (e) {
+    return null; // { date, batteryDischargeKwh, batteryChargeKwh, solarDirectKwh, peakLoadWatts, peakLoadTime, lastSampleAt }
+  }
+}
+function savePowerFlowToday(data) {
+  fs.mkdirSync(path.dirname(POWER_FLOW_TODAY_FILE), { recursive: true });
+  fs.writeFileSync(POWER_FLOW_TODAY_FILE, JSON.stringify(data));
+}
+function loadPowerFlowHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(POWER_FLOW_HISTORY_FILE, 'utf8'));
+  } catch (e) {
+    return {}; // { [date]: { batteryDischargeKwh, batteryChargeKwh, solarDirectKwh, peakLoadWatts, peakLoadTime } }
+  }
+}
+function savePowerFlowHistory(data) {
+  fs.mkdirSync(path.dirname(POWER_FLOW_HISTORY_FILE), { recursive: true });
+  fs.writeFileSync(POWER_FLOW_HISTORY_FILE, JSON.stringify(data));
+}
+
+app.get('/api/power-flow-history', (req, res) => {
+  res.json({ today: loadPowerFlowToday(), history: loadPowerFlowHistory() });
+});
+
+async function samplePowerFlows() {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return;
+  const store = loadStore();
+  let haLive;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    return;
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) return;
+  const cfg = haLive.haConfig;
+
+  const pv1 = await fetchEntityState(token, cfg.pv1Power);
+  const pv2 = await fetchEntityState(token, cfg.pv2Power);
+  const pvTotal = (pv1 || 0) + (pv2 || 0);
+  const loadPower = await fetchEntityState(token, cfg.loadPower);
+  const batteryDischargePower = await fetchEntityState(token, cfg.batteryDischargePower);
+  const batteryChargePower = await fetchEntityState(token, cfg.batteryChargePower);
+  if (loadPower == null) return; // not enough configured to usefully sample this
+
+  const tz = await getHaTimezone(token);
+  const today = localDateString(tz, new Date());
+  const current = loadPowerFlowToday();
+  const now = Date.now();
+
+  if (!current || current.date !== today) {
+    if (current && current.date) {
+      const history = loadPowerFlowHistory();
+      history[current.date] = {
+        batteryDischargeKwh: Math.round(current.batteryDischargeKwh * 100) / 100,
+        batteryChargeKwh: Math.round(current.batteryChargeKwh * 100) / 100,
+        solarDirectKwh: Math.round(current.solarDirectKwh * 100) / 100,
+        peakLoadWatts: Math.round(current.peakLoadWatts),
+        peakLoadTime: current.peakLoadTime,
+      };
+      const dates = Object.keys(history).sort();
+      if (dates.length > POWER_FLOW_HISTORY_MAX_DAYS) {
+        dates.slice(0, dates.length - POWER_FLOW_HISTORY_MAX_DAYS).forEach((d) => delete history[d]);
+      }
+      savePowerFlowHistory(history);
+    }
+    savePowerFlowToday({
+      date: today, batteryDischargeKwh: 0, batteryChargeKwh: 0, solarDirectKwh: 0,
+      peakLoadWatts: loadPower, peakLoadTime: new Date().toISOString(), lastSampleAt: now,
+    });
+    return;
+  }
+
+  const hoursElapsed = (now - current.lastSampleAt) / 3600000;
+  const validInterval = hoursElapsed > 0 && hoursElapsed < 0.5; // same gap guard as the other trackers
+  const addedDischarge = validInterval && batteryDischargePower ? (batteryDischargePower / 1000) * hoursElapsed : 0;
+  const addedCharge = validInterval && batteryChargePower ? (batteryChargePower / 1000) * hoursElapsed : 0;
+  const solarDirectWatts = Math.min(pvTotal, loadPower);
+  const addedSolarDirect = validInterval ? (solarDirectWatts / 1000) * hoursElapsed : 0;
+
+  const peakIsNew = loadPower > current.peakLoadWatts;
+  savePowerFlowToday({
+    date: today,
+    batteryDischargeKwh: current.batteryDischargeKwh + Math.max(0, addedDischarge),
+    batteryChargeKwh: current.batteryChargeKwh + Math.max(0, addedCharge),
+    solarDirectKwh: current.solarDirectKwh + Math.max(0, addedSolarDirect),
+    peakLoadWatts: peakIsNew ? loadPower : current.peakLoadWatts,
+    peakLoadTime: peakIsNew ? new Date().toISOString() : current.peakLoadTime,
+    lastSampleAt: now,
+  });
+}
+
+setInterval(() => {
+  samplePowerFlows().catch((e) => console.error('Power flow sample error:', e.message));
+}, 15 * 60 * 1000);
+setTimeout(() => samplePowerFlows().catch((e) => console.error('Power flow sample error:', e.message)), 16000);
 
 // --- Daily grid import tracker ---
 // Same commit-before-reset day-rollover pattern as the other daily trackers in this file,
@@ -2446,6 +2567,8 @@ const ALL_DATA_FILES = [
   '/data/ha-sourced-energy-history.json',
   '/data/grid-import-today.json',
   '/data/grid-import-history.json',
+  '/data/power-flow-today.json',
+  '/data/power-flow-history.json',
   '/data/eskom-cache.json',
   '/data/grid-state.json',
 ];
