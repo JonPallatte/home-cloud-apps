@@ -261,6 +261,76 @@ app.get('/api/ios-api-key', (req, res) => {
   res.json({ key: getOrCreateApiKey() });
 });
 
+// One consolidated call for the iOS app's main dashboard, rather than it making several
+// separate requests for the same screen - better for a native app's battery/network use than
+// how the web frontend (already loaded, many small fetches are fine) does it. Returns the raw
+// live readings plus the same ready-to-display figures (days buffer) the web app itself shows,
+// computed the identical way, so the iOS app doesn't need to reimplement that logic itself.
+// Deliberately phase 1 scope - payback and battery-life years depend on several more settings
+// (system cost, electricity price, a degradation-cycle curve) not worth replicating server-side
+// yet; those stay a web-only figure for now.
+app.get('/api/ios-dashboard', async (req, res) => {
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (!token) return res.status(500).json({ error: 'No SUPERVISOR_TOKEN available.' });
+  const store = loadStore();
+  let haLive, settings;
+  try {
+    haLive = JSON.parse(store['ha-live-config'] || '{}');
+  } catch (e) {
+    haLive = {};
+  }
+  try {
+    settings = JSON.parse(store['system-settings'] || '{}');
+  } catch (e) {
+    settings = {};
+  }
+  if (!haLive.useLiveHa || !haLive.haConfig) {
+    return res.status(400).json({ error: 'Live Home Assistant data is not configured in Solar yet.' });
+  }
+  const cfg = haLive.haConfig;
+
+  const [pv1Power, pv2Power, batterySoc, batteryDischargePower, batteryChargePower, batteryTemperature,
+    loadPower, gridImportPower, gridExportPower, pvTodayTotal, faultNum, warningNum] = await Promise.all([
+    fetchEntityState(token, cfg.pv1Power), fetchEntityState(token, cfg.pv2Power),
+    fetchEntityState(token, cfg.batterySoc), fetchEntityState(token, cfg.batteryDischargePower),
+    fetchEntityState(token, cfg.batteryChargePower), fetchEntityState(token, cfg.batteryTemperature),
+    fetchEntityState(token, cfg.loadPower), fetchEntityState(token, cfg.gridImportPower),
+    fetchEntityState(token, cfg.gridExportPower), fetchEntityState(token, cfg.pvTodayTotal),
+    fetchEntityState(token, cfg.faultCode), fetchEntityState(token, cfg.warningCode),
+  ]);
+  const pvTotalPower = (pv1Power || 0) + (pv2Power || 0);
+  // Same verified code tables checkFaultWarningNotifications() already uses - decoded here too so
+  // the iOS app doesn't need its own copy of this data, which would drift out of sync over time.
+  const activeFault = faultNum && FAULT_CODES[faultNum] ? { code: `E${String(faultNum).padStart(3, '0')}`, description: FAULT_CODES[faultNum] } : null;
+  const activeWarning = warningNum && WARNING_CODES[warningNum] ? { code: `W${String(warningNum).padStart(3, '0')}`, description: WARNING_CODES[warningNum] } : null;
+
+  const batteryKwh = settings.batteryKwh || 22;
+  const floorPct = settings.floorPct != null ? settings.floorPct : 20;
+  const dailyAvgKwh = settings.dailyAvgKwh || 8.93;
+  const storedKwh = batterySoc != null ? (batterySoc / 100) * batteryKwh : null;
+  const floorKwh = batteryKwh * (floorPct / 100);
+  const daysBuffer = storedKwh != null ? Math.max(0, storedKwh - floorKwh) / dailyAvgKwh : null;
+
+  const grid30d = loadGridImportHistory();
+  const grid30dToday = loadGridImportToday();
+  const last30DaysGridImportKwh = Math.round(
+    (Object.entries(grid30d).sort(([a], [b]) => b.localeCompare(a)).slice(0, 30).reduce((s, [, k]) => s + k, 0)
+      + (grid30dToday ? grid30dToday.kwh : 0)) * 100
+  ) / 100;
+
+  res.json({
+    pv1Power, pv2Power, pvTotalPower, pvTodayTotal,
+    batterySoc, batteryDischargePower, batteryChargePower, batteryTemperature,
+    loadPower, gridImportPower, gridExportPower,
+    gridConnected: gridImportPower != null || gridExportPower != null,
+    excessWatts: loadPower != null ? Math.round(pvTotalPower - loadPower) : null,
+    daysBuffer: daysBuffer != null ? Math.round(daysBuffer * 10) / 10 : null,
+    last30DaysGridImportKwh,
+    activeFault, activeWarning,
+    updatedAt: new Date().toISOString(),
+  });
+});
+
 // Lets the frontend report a crash into this same log, since a browser-side JS error
 // otherwise never reaches here at all - the add-on log would show nothing while the page
 // goes blank, which is exactly the "tell me how to see what's happening" problem.
