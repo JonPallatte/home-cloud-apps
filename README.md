@@ -43,6 +43,18 @@ All Cudy Sentinel screens, with a feature-by-feature tour: [cudy_sentinel/README
 |---|---|
 | ![MBO Aircon Control](images/mbo-aircon.png) | ![Aircon error codes](images/mbo-aircon-error-codes.png) |
 
+## Other apps
+
+These apps aren't Home Assistant apps, so they don't appear in the Home Assistant App store. Each folder has its own README with build steps.
+
+| App | Version | What it does |
+|---|---|---|
+| [VoIP Phone](apps/voip-phone-ios) | 1.0.0 (build 1) | iPhone SIP softphone with CallKit. Codecs switch automatically between Wi-Fi (HD Opus/G.722) and mobile data (low-bitrate Opus, G.729). |
+
+![VoIP Phone](images/voip-phone.png)
+
+*VoIP Phone screens are a UI preview with demo data, not a capture from a device.*
+
 ## Install
 
 1. Tap **Add repository** above, or in Home Assistant go to **Settings → Apps → App store**, open the **⋮** menu and choose **Repositories**.
