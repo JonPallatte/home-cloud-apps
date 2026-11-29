@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>iPhone Backup</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body class="viz-root">
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm3 17h2"/></svg>iPhone Backup</div>
+  <nav class="tabs">
+    <button data-tab="devices" class="on">Devices</button>
+    <button data-tab="settings">Schedule &amp; settings</button>
+    <button data-tab="history">History</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-devices" class="tab on">
+    <div id="banner"></div>
+    <div id="job"></div>
+    <div id="setup"></div>
+    <div class="dev-grid" id="devices"></div>
+    <p class="muted small" id="scaninfo"></p>
+  </section>
+  <section id="tab-settings" class="tab">
+    <form class="panel" id="settings" style="max-width:640px">
+      <h3>When to back up</h3>
+      <div class="row">
+        <label>Nightly window starts<select name="window_start"></select></label>
+        <label>and ends<select name="window_end"></select></label>
+      </div>
+      <label>At most once every (hours)<input type="number" name="min_hours_between" min="1" max="168"></label>
+      <label class="check"><input type="checkbox" name="backup_on_plug_in"> Back up straight away when an iPhone is plugged in by USB (if one is due)</label>
+      <h3 style="margin-top:16px">Keeping backups</h3>
+      <label>Dated copies to keep besides the latest<input type="number" name="versions" min="0" max="10"></label>
+      <p class="muted small">Copies share unchanged files, so each extra copy only uses space for what changed.</p>
+      <label>Warn in Home Cloud when a device hasn't backed up for (days)<input type="number" name="stale_days" min="1" max="60"></label>
+      <label class="check"><input type="checkbox" name="allow_internal_disk"> Allow backups on the Home Assistant disk when a device has no storage bank folder</label>
+      <button class="btn">Save</button><span class="msg" id="settings-msg"></span>
+    </form>
+  </section>
+  <section id="tab-history" class="tab">
+    <div class="panel flush"><table class="table" id="history"><thead><tr><th>When</th><th>Device</th><th>How</th><th class="num">Size</th><th class="num">Took</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+<footer class="muted small" id="foot"></footer>
+<script src="static/app.js"></script>
+</body>
+</html>

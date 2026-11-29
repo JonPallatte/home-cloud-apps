@@ -1,0 +1,31 @@
+name: iPhone Backup
+version: "1.0.3"
+slug: iphone_backup
+url: https://github.com/JonPallatte/home-cloud-apps/tree/main/iphone_backup
+description: Full iPhone and iPad backups to your storage bank, over USB or home Wi-Fi, with dated copies and restore. Replaces iCloud Backup.
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8111
+panel_icon: mdi:cellphone-arrow-down
+panel_title: iPhone Backup
+# Host networking lets the add-on find iPhones on Wi-Fi (Bonjour/mDNS).
+host_network: true
+usb: true
+udev: true
+map:
+  - share:rw
+  - media:rw
+backup_exclude:
+  - "*.db-wal"
+  - "*.db-shm"
+options:
+  muxer: both
+  log_level: info
+schema:
+  muxer: list(both|netmuxd|usbmuxd)
+  log_level: list(debug|info|warning|error)

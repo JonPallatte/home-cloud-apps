@@ -1,0 +1,32 @@
+name: Calendar & Contacts
+version: "1.0.1"
+slug: radicale
+url: https://github.com/JonPallatte/home-cloud-apps/tree/main/radicale
+description: Your own calendar and contacts server (Radicale). iPhones and Macs connect natively over CalDAV/CardDAV. Replaces iCloud Calendar & Contacts.
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: services
+boot: auto
+webui: "http://[HOST]:[PORT:5232]/.web/"
+ports:
+  5232/tcp: 5232
+ports_description:
+  5232/tcp: CalDAV/CardDAV server for iPhones and Macs
+options:
+  users:
+    - username: me
+      password: ""
+  shared_account:
+    username: family
+    password: ""
+  log_level: info
+schema:
+  users:
+    - username: match(^[A-Za-z0-9._-]{1,40}$)
+      password: password
+  shared_account:
+    username: match(^[A-Za-z0-9._-]{0,40}$)
+    password: password?
+  log_level: list(debug|info|warning|error)

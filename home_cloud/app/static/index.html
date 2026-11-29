@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Home Cloud</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body class="viz-root">
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z"/></svg>Home Cloud</div>
+  <nav class="tabs" role="tablist">
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="apps">Apps</button>
+    <button data-tab="storage">Storage &amp; backups</button>
+    <button data-tab="bank">Storage bank</button>
+    <button data-tab="migrate">Migrate &amp; copy</button>
+    <button data-tab="plan">Capacity plan</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <!-- OVERVIEW -->
+  <section id="tab-overview" class="tab on">
+    <div id="status" class="status"></div>
+    <div class="grid tiles" id="tiles"></div>
+    <h2>iCloud replacement</h2>
+    <div class="grid cards" id="coverage"></div>
+    <div class="grid two">
+      <div class="panel"><h3>CPU, last 24 hours</h3><div class="chart" id="chart-cpu"></div></div>
+      <div class="panel"><h3>Memory used, last 24 hours</h3><div class="chart" id="chart-mem"></div></div>
+    </div>
+  </section>
+
+  <!-- APPS -->
+  <section id="tab-apps" class="tab">
+    <div class="panel flush">
+      <table class="table" id="apps-table">
+        <thead><tr><th>App</th><th>Status</th><th class="num">CPU</th><th class="num">RAM</th>
+          <th class="num">Response</th><th class="num">Uptime 7d</th><th>Last backup</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="muted small">Health is checked every minute by calling each app's web port from inside Home Assistant. Any reply below HTTP 500 counts as up.</p>
+  </section>
+
+  <!-- STORAGE -->
+  <section id="tab-storage" class="tab">
+    <div class="grid two" id="volumes"></div>
+    <div class="panel"><h3>Percent used, last 90 days</h3><div class="chart tall" id="chart-storage"></div><div class="legend" id="storage-legend"></div></div>
+    <div class="grid two">
+      <div class="panel" id="backup-panel"></div>
+      <div class="panel" id="mounts-panel"></div>
+    </div>
+  </section>
+
+  <!-- STORAGE BANK -->
+  <section id="tab-bank" class="tab">
+    <div id="bank-summary"></div>
+    <div id="bank-setup"></div>
+    <div id="bank-candidates"></div>
+    <h2>Drives</h2>
+    <div class="grid cards" id="bank-drives"></div>
+    <div id="bank-jobs"></div>
+    <h2>People &amp; devices</h2>
+    <div class="panel flush"><table class="table" id="bank-devices"><thead><tr><th>Device</th><th>Drive</th><th class="num">Size</th><th>Folder</th><th>Move to</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="grid two">
+      <form class="panel" id="bank-add">
+        <h3>Add a device folder</h3>
+        <div class="row">
+          <label>Person<input name="user" list="bank-users" required placeholder="Alex"></label>
+          <label>Device<input name="device" required placeholder="iPhone"></label>
+          <label>Type<select name="kind" style="font:inherit;color:var(--text-primary);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px"><option value="iphone">iPhone</option><option value="ipad">iPad</option><option value="mac">Mac</option><option value="other">Other</option></select></label>
+        </div>
+        <datalist id="bank-users"></datalist>
+        <button class="btn">Create folder</button><span class="msg" id="bank-add-msg"></span>
+      </form>
+      <form class="panel" id="bank-auto">
+        <h3>Automatic folders</h3>
+        <label class="check"><input type="checkbox" name="auto"> Create a folder for every device Find My Tracker finds</label>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="k_iphone"> iPhones</label>
+          <label class="check"><input type="checkbox" name="k_ipad"> iPads</label>
+          <label class="check"><input type="checkbox" name="k_mac"> Macs</label>
+        </div>
+        <p class="muted small" id="bank-findmy-note"></p>
+        <button class="btn">Save</button> <button type="button" class="btn ghost" id="bank-import">Check now</button><span class="msg" id="bank-auto-msg"></span>
+      </form>
+    </div>
+    <p class="muted small" id="bank-paths"></p>
+  </section>
+
+  <!-- MIGRATE & COPY -->
+  <section id="tab-migrate" class="tab">
+    <div id="mig-intro"></div>
+    <h2>Your data</h2>
+    <div class="panel flush"><table class="table" id="mig-targets"><thead><tr><th>Data</th><th>Now on</th><th class="num">Size</th><th></th></tr></thead><tbody></tbody></table></div>
+    <form class="panel" id="mig-form" style="margin-top:14px;display:none">
+      <h3 id="mig-form-title">Copy to the storage bank</h3>
+      <div class="row">
+        <label>What to do<select name="mode" class="sel">
+          <option value="migrate">Migrate: copy, check, switch the app to the drive</option>
+          <option value="copy">Copy once: a checked copy; the app stays put</option>
+          <option value="mirror">Mirror: copy, then top up every night</option></select></label>
+        <label>Drive<select name="drive_id" class="sel"></select></label>
+        <label id="mig-dev-wrap">Device folder<select name="device_id" class="sel"></select></label>
+        <label>Check the copy<select name="verify" class="sel"><option value="full">Every file, with checksums (slower, safest)</option><option value="quick">Names, sizes and dates (faster)</option></select></label>
+      </div>
+      <div id="mig-preview" class="muted small" style="margin:4px 0 10px"></div>
+      <label id="mig-confirm-wrap" style="max-width:260px">Type MIGRATE to confirm<input name="confirm" autocomplete="off"></label>
+      <button class="btn" id="mig-go">Start</button> <button type="button" class="btn ghost" id="mig-close">Cancel</button><span class="msg" id="mig-msg"></span>
+    </form>
+    <h2>Jobs</h2>
+    <div class="panel" id="mig-jobs"></div>
+    <p class="muted small">The original always stays on the internal disk until you free it yourself. Vaultwarden, Calendar &amp; Contacts and Home Assistant itself are small and stay on the internal disk, covered by Home Assistant backups.</p>
+  </section>
+
+  <!-- PLAN -->
+  <section id="tab-plan" class="tab">
+    <div class="panel">
+      <h3>Your hardware</h3>
+      <div id="hw"></div>
+    </div>
+    <div class="grid plan">
+      <form class="panel" id="plan-form">
+        <h3>Your data <span class="muted small">(edit to match yours)</span></h3>
+        <label>Photos in library<input type="number" name="photos" min="0" step="100"></label>
+        <label>Videos in library<input type="number" name="videos" min="0" step="10"></label>
+        <label>Average video length (seconds)<input type="number" name="avg_video_seconds" min="0"></label>
+        <label>Photo library size (GB)<input type="number" name="library_gb" min="0"></label>
+        <label>iPhones/iPads to back up<input type="number" name="phones" min="0"></label>
+        <label>Size of each device backup (GB)<input type="number" name="phone_backup_gb" min="0"></label>
+        <label>Backup copies kept per device<input type="number" name="backup_versions" min="1" max="10"></label>
+        <label>Files / iCloud Drive (GB)<input type="number" name="files_gb" min="0"></label>
+        <label>New photos per day<input type="number" name="new_photos_per_day" min="0"></label>
+        <label>New videos per day<input type="number" name="new_videos_per_day" min="0" step="0.5"></label>
+        <label>Data drive size (GB)<input type="number" name="data_drive_gb" min="0"></label>
+        <label>System SSD size (GB)<input type="number" name="system_drive_gb" min="0"></label>
+        <label class="check"><input type="checkbox" name="ml_enabled"> Face recognition &amp; smart search</label>
+        <label class="check"><input type="checkbox" name="transcode_hevc"> Convert iPhone HEVC videos to H.264</label>
+        <p class="muted small">Tip: in Immich, add HEVC to <em>Accepted video codecs</em>. iPhones and Safari play it natively, so Immich skips converting your videos.</p>
+      </form>
+      <div id="plan-out"></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="tab">
+    <div class="grid two">
+      <form class="panel" id="subs-form">
+        <h3>Subscriptions you're replacing</h3>
+        <div id="subs"></div>
+        <button type="button" class="btn ghost" id="add-sub">Add subscription</button>
+        <div class="row">
+          <label>Currency symbol<input name="currency" maxlength="4" style="width:70px"></label>
+          <label>Box power use (watts)<input type="number" name="power_watts" min="0" step="1"></label>
+          <label>Electricity (per kWh)<input type="number" name="power_rate" min="0" step="0.01"></label>
+        </div>
+        <label>Solar app link<input name="solar_url" placeholder="/local_solar"></label>
+        <p class="muted small">Leave electricity at 0 when solar covers it. Power then shows as covered by solar, and the solar app tracks the ROI.</p>
+        <button class="btn">Save</button><span class="msg" id="subs-msg"></span>
+      </form>
+      <form class="panel" id="alert-form">
+        <h3>Alerts</h3>
+        <label>Warn when a backup is older than (days)<input type="number" name="backup_max_age_days" min="1"></label>
+        <label>Warn when a drive is fuller than (%)<input type="number" name="disk_warn_percent" min="50" max="99"></label>
+        <h3>Immich statistics (optional)</h3>
+        <label>Immich URL as seen from Home Assistant<input name="immich_url" placeholder="http://db21ed7f-immich:8080"></label>
+        <label>Admin API key<input name="immich_api_key" type="password" autocomplete="off"></label>
+        <button class="btn">Save</button><span class="msg" id="alert-msg"></span>
+        <p class="muted small">Home Cloud also publishes <code>sensor.home_cloud_status</code>, drive-free sensors and <code>sensor.home_cloud_monthly_savings</code> to Home Assistant, so you can trigger phone notifications from automations.</p>
+      </form>
+    </div>
+  </section>
+</main>
+<footer class="muted small" id="foot"></footer>
+<div id="tip" class="tip" role="tooltip"></div>
+<script src="static/app.js"></script>
+</body>
+</html>

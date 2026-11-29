@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Find My Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="static/leaflet.css">
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<div id="app">
+  <!-- MAP -->
+  <section id="view-map" class="view active">
+    <div id="map"></div>
+    <div class="topbar">
+      <div id="apart" class="pill glass">Loading…</div>
+      <button id="btn-refresh" class="round glass" title="Refresh now" aria-label="Refresh now">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+      </button>
+    </div>
+    <div class="sheet glass" id="sheet">
+      <div class="grabber"></div>
+      <div id="people"></div>
+      <div class="foot" id="poll-info"></div>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section id="view-history" class="view">
+    <div id="hmap"></div>
+    <div class="sheet glass tall" id="hsheet">
+      <div class="grabber"></div>
+      <div class="row wrap">
+        <select id="h-who" aria-label="Who"></select>
+        <div class="seg" id="h-range">
+          <button data-r="today" class="on">Today</button>
+          <button data-r="yesterday">Yesterday</button>
+          <button data-r="7d">7 days</button>
+          <button data-r="custom">Pick</button>
+        </div>
+      </div>
+      <div class="row wrap hidden" id="h-custom">
+        <label>From <input type="datetime-local" id="h-from"></label>
+        <label>To <input type="datetime-local" id="h-to"></label>
+        <button id="h-go" class="btn small">Show</button>
+      </div>
+      <div class="row">
+        <input type="range" id="h-scrub" min="0" max="0" value="0" aria-label="Scrub timeline">
+      </div>
+      <div class="scrub-label" id="h-scrub-label">—</div>
+      <div id="h-summary" class="muted"></div>
+      <div id="h-stops"></div>
+      <div class="row">
+        <a class="btn small ghost" id="h-csv">Export CSV</a>
+        <a class="btn small ghost" id="h-gpx">Export GPX</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view scroll">
+    <div class="page">
+      <h1>Settings</h1>
+
+      <h2>iCloud accounts</h2>
+      <p class="muted">Sign in with each Apple ID whose devices you want to track. If you and your partner are in the same Family Sharing group, one Apple ID can be enough, but signing in with both is more reliable.</p>
+      <div id="accounts" class="card"></div>
+      <form id="add-account" class="card form">
+        <h3>Add Apple ID</h3>
+        <input type="email" id="a-id" placeholder="Apple ID (email)" autocomplete="username" required>
+        <input type="password" id="a-pw" placeholder="Apple ID password" autocomplete="current-password" required>
+        <label class="check"><input type="checkbox" id="a-remember" checked> Remember password for automatic re-login</label>
+        <button class="btn" type="submit">Sign in</button>
+        <div id="a-msg" class="msg"></div>
+      </form>
+
+      <h2>People</h2>
+      <div id="people-settings" class="card"></div>
+
+      <h2>Devices</h2>
+      <p class="muted">Assign each device to a person. Hidden devices are still recorded, just not shown.</p>
+      <div id="devices" class="card"></div>
+
+      <h2>Tracking</h2>
+      <form id="settings-form" class="card form">
+        <label>Check every <select id="s-poll">
+          <option value="2">2 minutes</option><option value="5">5 minutes</option>
+          <option value="10">10 minutes</option><option value="15">15 minutes</option>
+          <option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
+        <label class="check"><input type="checkbox" id="s-fresh"> Ask devices for a fresh location each check <span class="muted">(more accurate, slightly more battery)</span></label>
+        <label>Keep history for <select id="s-ret">
+          <option value="90">3 months</option><option value="180">6 months</option>
+          <option value="365">1 year</option><option value="730">2 years</option>
+          <option value="1095">3 years</option></select></label>
+        <label>Skip points that moved less than <select id="s-move">
+          <option value="0">— keep all —</option><option value="25">25 m</option>
+          <option value="50">50 m</option><option value="100">100 m</option></select></label>
+        <label class="check"><input type="checkbox" id="s-geo"> Show street addresses (OpenStreetMap)</label>
+        <button class="btn" type="submit">Save</button>
+        <div id="s-msg" class="msg"></div>
+      </form>
+
+      <h2>Storage</h2>
+      <div id="stats" class="card"></div>
+      <p class="muted center" id="version"></p>
+    </div>
+  </section>
+
+  <nav class="tabs glass">
+    <button data-v="map" class="on"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Now</button>
+    <button data-v="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>History</button>
+    <button data-v="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+  </nav>
+
+  <!-- direct-access login -->
+  <div id="login" class="overlay hidden">
+    <form class="card form narrow" id="login-form">
+      <h2>Find My Tracker</h2>
+      <p class="muted" id="login-hint">Enter the add-on password.</p>
+      <input type="password" id="login-pw" placeholder="Password" autocomplete="current-password">
+      <button class="btn" type="submit">Unlock</button>
+      <div class="msg" id="login-msg"></div>
+    </form>
+  </div>
+</div>
+<script src="static/leaflet.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>
