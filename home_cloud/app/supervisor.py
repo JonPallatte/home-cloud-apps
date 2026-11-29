@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import random
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -70,14 +72,26 @@ def post_ha_state(entity_id: str, state: Any, attributes: dict[str, Any]) -> Non
 
 
 def probe(url: str, timeout: float = 5) -> tuple[bool, int | None, int | None]:
-    """HTTP health probe. Returns (up, status, latency_ms). Any status < 500 counts as up."""
+    """Health probe. Returns (up, status, latency_ms).
+    http(s)://… : any HTTP status below 500 counts as up (self-signed certificates are accepted).
+    tcp://host:port : up if the port accepts a connection."""
     if MOCK:
         up = "nextcloud" not in url
         return up, (200 if up else None), (random.randint(8, 120) if up else None)
     start = time.monotonic()
+    if url.startswith("tcp://"):
+        host, _, port = url[6:].rpartition(":")
+        try:
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return True, None, int((time.monotonic() - start) * 1000)
+        except (OSError, ValueError):
+            return False, None, None
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # local apps use self-signed certificates; this is a liveness check only
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "HomeCloud-Health/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             return resp.status < 500, resp.status, int((time.monotonic() - start) * 1000)
     except urllib.error.HTTPError as exc:
         return exc.code < 500, exc.code, int((time.monotonic() - start) * 1000)

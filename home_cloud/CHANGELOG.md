@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2 – 2026-11-29
+- Fix: apps without a web page (Mosquitto, Postgres, voice services) were reported as "running but not responding". They now get a plain connection check.
+- Fix: apps with a self-signed HTTPS certificate (Nextcloud) were reported as not responding.
+- Health checks follow each app's own web UI link, including its path and HTTP/HTTPS setting.
+
 ## 1.3.1 – 2026-11-29
 - Examples use neutral names.
 - Published in the Home Cloud apps repository on GitHub, so Home Assistant can install and update it from there.

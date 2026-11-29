@@ -6,7 +6,7 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 
 | App | Version | What it does |
 |---|---|---|
-| [Home Cloud](home_cloud) | 1.3.1 | One dashboard for the whole setup: app health, storage, backups, a USB storage bank with a folder per device, migrate & copy to new drives, capacity planning and savings. |
+| [Home Cloud](home_cloud) | 1.3.2 | One dashboard for the whole setup: app health, storage, backups, a USB storage bank with a folder per device, migrate & copy to new drives, capacity planning and savings. |
 | [Find My Tracker](findmy_tracker) | 1.1.2 | Signs in to iCloud and shows where your family's Apple devices are on a map, with up to two years of history. |
 | [iPhone Backup](iphone_backup) | 1.0.3 | Full encrypted iPhone backups over USB or Wi-Fi, nightly, with dated versions and restore. |
 | [Calendar & Contacts](radicale) | 1.0.1 | CalDAV / CardDAV server (Radicale) for iPhone and Mac calendars and contacts, with a shared family account. |

@@ -185,16 +185,29 @@ class State:
     # ------------------------------------------------------------ apps
     @staticmethod
     def _resolve_url(info: dict[str, Any]) -> str | None:
+        """What to probe for an app: its web UI if it has one, its sidebar page, else a plain TCP port.
+        Many apps (MQTT, Postgres, Wyoming voice services) don't speak HTTP at all, so those only get
+        a TCP connect check instead of being reported as 'not responding'."""
         host = info.get("hostname")
         if not host:
             return None
+        webui = info.get("webui") or ""
+        m = re.search(r"\[PORT:(\d+)\]", webui)
+        if m:
+            proto = re.search(r"\[PROTO:(\w+)\]", webui)
+            if proto:  # e.g. [PROTO:ssl] -> https when the app's "ssl" option is on
+                scheme = "https" if (info.get("options") or {}).get(proto.group(1)) else "http"
+            else:
+                scheme = "https" if webui.startswith("https") else "http"
+            path = webui.split("]", 2)[-1] if webui.count("]") >= 2 else "/"
+            path = path if path.startswith("/") else "/"
+            return f"{scheme}://{host}:{m.group(1)}{path}"
         if info.get("ingress") and info.get("ingress_port"):
             return f"http://{host}:{info['ingress_port']}/"
         for key in (info.get("network") or {}):
             port = key.split("/")[0]
             if key.endswith("/tcp"):
-                scheme = "https" if port == "443" else "http"
-                return f"{scheme}://{host}:{port}/"
+                return f"tcp://{host}:{port}"
         return None
 
     def _apps(self, settings: dict[str, Any], backups: list[dict[str, Any]]) -> list[dict[str, Any]]:
