@@ -1,6 +1,6 @@
 # Jon Pallatte's Home Assistant apps
 
-Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, a solar and battery dashboard, solar readings in Apple Home, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
+Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, solar and battery dashboards, solar readings in Apple Home, aquarium monitoring, detailed weather, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
 
 [![Add this repository to your Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FJonPallatte%2Fhome-cloud-apps)
 
@@ -14,7 +14,10 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 | [MBO Aircon Control](mbo_aircon) | 1.0.1 | Control your WiFi aircon(s) from the sidebar and decode MBO / rebadged split error codes, with alerts and an error history. |
 | [HomeHost](homehost_panel) | 0.1.2 | Web hosting panel (a mini cPanel): an isolated WordPress server per client with domains, SSL, files, database, backups, staging, SFTP, email and a client portal. |
 | [Power Dashboard](power_dashboard) | 4.3.1 | Solar and battery dashboard for a Luxpower inverter with Hubble batteries: live flow, generation forecast, load automation, load-shedding alerts and payback tracking. |
+| [Solar](solar) | 1.20.1 | The most complete solar and battery dashboard: decoded Luxpower fault and warning codes, event log, usage, clipping and battery history, per-appliance usage, EPS overload shutoff, generator fuel tracking and an API for the Solar iOS app. |
 | [Solar Matter Bridge](solar_matter_bridge) | 1.0.1 | Shows solar PV power, battery charge and house load in Apple Home over Matter, with live tiles and a pairing QR code in the sidebar. |
+| [Fish Monitor](fish_monitor) | 1.0.1 | Discus aquarium water parameters (temperature, pH, ORP, TDS, EC, salt) with safe-range colouring and trends, plus a camera-based activity level. |
+| [Weather](weather_detailed) | 1.0.1 | Apple Weather-style forecast with hourly and 10-day views, air quality, a year of history, and `sensor.weather_app_*` entities for automations. |
 
 ## Screenshots
 
@@ -62,6 +65,24 @@ More screens, including email, the new-site wizard and the client portal on a ph
 |---|---|---|
 | ![Power Dashboard overview](images/power-dashboard-overview.png) | ![Battery and flow](images/power-dashboard-battery-flow.png) | ![Loads and automation](images/power-dashboard-loads.png) |
 
+### Solar
+
+| Overview | Battery & flow | Loads & automation |
+|---|---|---|
+| ![Solar overview](images/solar-overview.png) | ![Solar battery and flow](images/solar-battery-flow.png) | ![Solar loads and automation](images/solar-loads.png) |
+
+### Fish Monitor
+
+| Water parameters | Activity level |
+|---|---|
+| ![Fish Monitor](images/fish-monitor.png) | ![Fish Monitor activity](images/fish-monitor-activity.png) |
+
+### Weather
+
+| Now | Past year |
+|---|---|
+| ![Weather](images/weather.png) | ![Weather history](images/weather-history.png) |
+
 ### Solar Matter Bridge
 
 | Live readings | Pairing |
@@ -75,6 +96,7 @@ These apps aren't Home Assistant apps, so they don't appear in the Home Assistan
 | App | Version | What it does |
 |---|---|---|
 | [VoIP Phone](apps/voip-phone-ios) | 1.0.0 (build 1) | iPhone SIP softphone with CallKit. Codecs switch automatically between Wi-Fi (HD Opus/G.722) and mobile data (low-bitrate Opus, G.729). |
+| [Solar iOS](apps/solar-ios) | 1.1.0 | Read-only iPhone companion for the Solar app: live dashboard, history charts and the event log. SwiftUI source files; see its README for the Xcode setup. |
 
 ![VoIP Phone](images/voip-phone.png)
 

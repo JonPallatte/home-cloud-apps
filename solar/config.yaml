@@ -1,0 +1,27 @@
+name: "Solar"
+version: "1.20.1"
+slug: "solar"
+description: "Solar and battery dashboard for Luxpower inverters: live flow, fault and warning decoding, usage and clipping history, EPS overload shutoff, generator fuel tracking, forecasts and payback"
+url: "https://github.com/JonPallatte/home-cloud-apps/tree/main/solar"
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:solar-power
+panel_title: "Solar"
+homeassistant_api: true
+# Direct access for external clients (like a native mobile app) that can't go through ingress -
+# ingress only ever accepts connections from Home Assistant's own internal proxy IP by design,
+# so it can't serve as a stable API endpoint for anything outside Home Assistant itself. This
+# coexists with ingress rather than replacing it; the web UI you already use is unaffected.
+#
+# Host port deliberately different from Power Dashboard's (8300) - a different slug means a
+# separate container, but the two add-ons would still collide trying to bind the same host port
+# if both ever run at once.
+ports:
+  8099/tcp: 8301
+ports_description:
+  8099/tcp: "Direct API access for external clients (e.g. a mobile app) - requires the API key shown in this add-on's own interface"

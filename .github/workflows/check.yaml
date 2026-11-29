@@ -85,3 +85,18 @@ jobs:
               sys.exit(f"CHANGELOG.md has no entry for {v}")
           print("ok", cfg["slug"], v)
           PY
+      - name: Solar, Fish Monitor and Weather checks
+        run: |
+          for app in solar fish_monitor weather_detailed; do node --check $app/server/server.cjs; done
+          python - <<'PY'
+          import json, re, yaml, sys
+          for app in ("solar", "fish_monitor", "weather_detailed"):
+              cfg = yaml.safe_load(open(f"{app}/config.yaml"))
+              v = cfg["version"]
+              pkg = json.load(open(f"{app}/app/package.json"))["version"]
+              if pkg != v:
+                  sys.exit(f"{app}: app/package.json {pkg} != config.yaml version {v}")
+              if not re.search(r"^## " + re.escape(v) + r"\b", open(f"{app}/CHANGELOG.md").read(), re.M):
+                  sys.exit(f"{app}: CHANGELOG.md has no entry for {v}")
+              print("ok", cfg["slug"], v)
+          PY
