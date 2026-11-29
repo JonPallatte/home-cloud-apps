@@ -1,0 +1,53 @@
+name: Solar Matter Bridge
+version: "1.0.1"
+slug: solar_matter_bridge
+description: Show Solar's PV, battery and load readings in Apple Home via Matter
+url: https://github.com/JonPallatte/home-cloud-apps/tree/main/solar_matter_bridge
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+host_network: true
+homeassistant_api: true
+ingress: true
+ingress_port: 8471
+panel_icon: mdi:solar-power
+panel_title: Solar Matter
+options:
+  bridge_name: Solar Bridge
+  power_display: electrical_sensor
+  battery_display: humidity_sensor
+  poll_interval_seconds: 15
+  matter_port: 5541
+  passcode: 20202024
+  discriminator: 3841
+  entities:
+    - entity_id: sensor.solar_app_pv_total_power
+      name: Solar PV Total
+      kind: power
+    - entity_id: sensor.solar_app_pv1_power
+      name: Solar PV1
+      kind: power
+    - entity_id: sensor.solar_app_pv2_power
+      name: Solar PV2
+      kind: power
+    - entity_id: sensor.solar_app_battery_soc
+      name: Battery
+      kind: battery
+    - entity_id: sensor.solar_app_load_power
+      name: House Load
+      kind: power
+schema:
+  bridge_name: str
+  power_display: list(electrical_sensor|light_sensor)
+  battery_display: list(humidity_sensor|power_source)
+  poll_interval_seconds: int(5,300)
+  matter_port: port
+  passcode: int(1,99999998)
+  discriminator: int(0,4095)
+  entities:
+    - entity_id: match(^sensor\.[a-z0-9_]+$)
+      name: str
+      kind: list(power|battery)

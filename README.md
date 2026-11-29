@@ -1,6 +1,6 @@
 # Jon Pallatte's Home Assistant apps
 
-Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
+Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, solar readings in Apple Home, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
 
 [![Add this repository to your Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FJonPallatte%2Fhome-cloud-apps)
 
@@ -13,6 +13,7 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 | [Cudy Sentinel](cudy_sentinel) | 0.8.1 | Security, privacy and control for Cudy routers: Wireshark-style traffic inspector and packet capture, a leak finder for TVs that share what you watch, ad and app blocking, usage tracker, home network map, camera alarm, guest Wi-Fi codes, VPNs per device and ISP switching. |
 | [MBO Aircon Control](mbo_aircon) | 1.0.1 | Control your WiFi aircon(s) from the sidebar and decode MBO / rebadged split error codes, with alerts and an error history. |
 | [HomeHost](homehost_panel) | 0.1.2 | Web hosting panel (a mini cPanel): an isolated WordPress server per client with domains, SSL, files, database, backups, staging, SFTP, email and a client portal. |
+| [Solar Matter Bridge](solar_matter_bridge) | 1.0.1 | Shows solar PV power, battery charge and house load in Apple Home over Matter, with live tiles and a pairing QR code in the sidebar. |
 
 ## Screenshots
 
@@ -53,6 +54,12 @@ All Cudy Sentinel screens, with a feature-by-feature tour: [cudy_sentinel/README
 | ![HomeHost files](images/homehost-files.png) | ![HomeHost backups](images/homehost-backups.png) |
 
 More screens, including email, the new-site wizard and the client portal on a phone: [homehost_panel/README.md](homehost_panel/README.md).
+
+### Solar Matter Bridge
+
+| Live readings | Pairing |
+|---|---|
+| ![Solar Matter Bridge](images/solar-matter-bridge.png) | ![Solar Matter Bridge pairing](images/solar-matter-bridge-pairing.png) |
 
 ## Other apps
 

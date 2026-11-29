@@ -1,0 +1,29 @@
+configuration:
+  bridge_name:
+    name: Bridge name
+    description: Name the bridge shows in Apple Home.
+  power_display:
+    name: Show power sensors as
+    description: >-
+      electrical_sensor = real Matter power measurement (iOS/tvOS 27+ Energy view).
+      light_sensor = a number tile that works on any iOS version (watts shown as "lux").
+  battery_display:
+    name: Show battery SOC as
+    description: >-
+      humidity_sensor = a % tile on the Home screen.
+      power_source = a true battery level (Apple only shows it in accessory details).
+  poll_interval_seconds:
+    name: Poll interval (seconds)
+    description: How often to read the sensors from Home Assistant.
+  matter_port:
+    name: Matter port
+    description: UDP port for Matter. Keep it different from Home Assistant Matter Hub (5540).
+  passcode:
+    name: Pairing passcode
+    description: Change from the default before pairing. Changing it after pairing has no effect until you reset the bridge.
+  discriminator:
+    name: Discriminator
+    description: 0-4095. Only change if you run several bridges.
+  entities:
+    name: Entities
+    description: Sensors to expose. kind is power (W/kW) or battery (%).
