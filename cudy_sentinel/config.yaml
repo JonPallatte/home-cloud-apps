@@ -1,0 +1,80 @@
+name: Cudy Sentinel
+version: "0.8.1"
+slug: cudy_sentinel
+description: Security, privacy and control for Cudy routers - live traffic inspector, leak finder, ad blocking, usage tracker, camera alarm, guest Wi-Fi, VPNs and an iPhone-style app
+url: https://github.com/JonPallatte/home-cloud-apps
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+# Host networking lets the built-in DNS shield listen on port 53 of the
+# Home Assistant machine so your router can hand it out to every device.
+host_network: true
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:shield-home
+panel_title: Network
+homeassistant_api: true
+hassio_api: true
+# NET_ADMIN + tun let the add-on run WireGuard/OpenVPN tunnels in gateway mode.
+privileged:
+  - NET_ADMIN
+  - NET_RAW
+devices:
+  - /dev/net/tun
+map:
+  - ssl:ro
+  - share:ro
+  - media:rw
+options:
+  routers:
+    - name: Main router
+      host: http://192.168.10.1
+      username: admin
+      password: ""
+      type: cudy_stock
+  poll_interval: 10
+  wan_down_mbps: 100
+  wan_up_mbps: 50
+  dns_enabled: true
+  dns_port: 53
+  upstream_dns:
+    - 1.1.1.1
+    - 9.9.9.9
+  notify_service: ""
+  direct_access_password: ""
+  direct_port: 8443
+  guest_portal_port: 80
+  local_hostname: sentinel.home.arpa
+  vpn_gateway: true
+  demo_mode: false
+  log_level: info
+schema:
+  routers:
+    - name: str
+      host: str
+      username: str?
+      password: password?
+      type: list(cudy_stock|openwrt_ssh)
+      ssh_port: port?
+      ssh_key_path: str?
+  poll_interval: int(5,300)
+  wan_down_mbps: int(1,10000)
+  wan_up_mbps: int(1,10000)
+  dns_enabled: bool
+  dns_port: port
+  upstream_dns:
+    - str
+  notify_service: str?
+  direct_access_password: password?
+  direct_port: port
+  guest_portal_port: port?
+  local_hostname: str
+  tls_certfile: str?
+  tls_keyfile: str?
+  vpn_gateway: bool
+  demo_mode: bool
+  log_level: list(debug|info|warning|error)

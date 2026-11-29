@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cudy Sentinel - User guide</title>
+<style>
+:root { color-scheme: light dark; --bg:#f2f2f7; --card:#fff; --label:#000; --label2:rgba(60,60,67,.6); --sep:rgba(60,60,67,.18); --blue:#0a84ff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --label:#fff; --label2:rgba(235,235,245,.6); --sep:rgba(84,84,88,.5); } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--label); font:16px/1.5 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust:100%; }
+header { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:12px; padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;
+  background:color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); border-bottom:.5px solid var(--sep); }
+header a { color:var(--blue); text-decoration:none; font-size:17px; } header b { flex:1; text-align:center; margin-right:56px; }
+main { max-width:860px; margin:0 auto; padding:8px 16px 60px; }
+h1 { font-size:34px; margin:18px 0 4px; text-align:center; } h2 { font-size:24px; margin:34px 0 10px; } h3 { font-size:19px; margin:26px 0 6px; }
+p, li { color:var(--label); } a { color:var(--blue); }
+blockquote { margin:12px 0; padding:10px 14px; background:var(--card); border-radius:12px; color:var(--label2); }
+blockquote p { margin:0; color:var(--label2); }
+table { width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; font-size:14px; display:block; overflow-x:auto; }
+th, td { padding:9px 10px; border-bottom:.5px solid var(--sep); text-align:left; vertical-align:top; }
+th { color:var(--label2); font-weight:600; font-size:12px; text-transform:uppercase; }
+.gallery { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; margin:12px 0 22px; }
+@media (min-width: 640px) { .gallery { grid-template-columns:repeat(4, minmax(0, 1fr)); } }
+.gallery figure { margin:0; text-align:center; }
+.gallery img { width:100%; border-radius:18px; display:block; box-shadow:0 4px 18px rgba(0,0,0,.18); }
+.gallery figcaption { font-size:13px; color:var(--label2); margin-top:6px; font-weight:600; }
+td img { width:100%; min-width:120px; max-width:200px; border-radius:16px; display:block; }
+p > img { width:31%; max-width:200px; border-radius:18px; margin:4px 1%; }
+p:has(> img) { text-align:center; }
+code { font:13px ui-monospace, Menlo, monospace; background:var(--card); padding:2px 5px; border-radius:5px; }
+hr { border:0; border-top:.5px solid var(--sep); margin:20px 0; }
+.toc ul, main > ul:first-of-type { padding-left:20px; }
+</style></head><body>
+<header><a href="./" onclick="if (history.length > 1) { history.back(); return false; }">‹ Back</a><b>User guide</b></header>
+<main>
+<h1>Cudy Sentinel</h1>
+
+<p align="center"><b>Smart security, privacy and control for Cudy routers.</b><br>
+A Home Assistant add-on with an app that looks and feels native on your iPhone.</p>
+
+<p align="center">
+<img loading="lazy" src="guide/overview.webp" width="190" alt="Overview">
+<img loading="lazy" src="guide/traffic-tv.webp" width="190" alt="Traffic inspector">
+<img loading="lazy" src="guide/privacy-report.webp" width="190" alt="Privacy report">
+<img loading="lazy" src="guide/alarm.webp" width="190" alt="Alarm and cameras">
+</p>
+
+<hr />
+<p>Cudy Sentinel connects to your Cudy routers and turns a normal home network into one you can <strong>see, understand and control</strong>. It shows:
+- every device and what it's doing, live
+- which apps are used, by whom and for how long
+- what your smart TV is sending home</p>
+<p>It blocks ads, trackers and malware for the whole house, and lets you cut a device off, schedule app bans, route devices through VPNs, give guests timed Wi-Fi, and watch your cameras as a home alarm. Everything runs on your own Home Assistant machine; nothing goes to anyone's cloud.</p>
+<blockquote>
+<p>Current version: <strong>0.8.1</strong> · Licence: GPL-3.0 · Independent project, not affiliated with Cudy.</p>
+</blockquote>
+<h2 id="contents">Contents</h2>
+<ul>
+<li><a href="#features-at-a-glance">Features at a glance</a></li>
+<li><a href="#screenshots">Screenshots</a></li>
+<li><a href="#what-each-part-does">What each part does</a></li>
+<li><a href="#overview">Overview</a> · <a href="#devices">Devices</a> · <a href="#traffic-inspector-wireshark-style">Traffic inspector</a> · <a href="#leak-finder-privacy-reports">Leak finder</a> · <a href="#usage-tracker">Usage tracker</a> · <a href="#ports--connections">Ports &amp; connections</a> · <a href="#shield-ad-tracker-and-threat-blocking">Shield</a> · <a href="#alarm--cameras">Alarm &amp; cameras</a> · <a href="#guest-wi-fi">Guest Wi-Fi</a> · <a href="#vpns-per-device">VPNs</a> · <a href="#internet-health--isp-switching">Internet health</a> · <a href="#home-map">Home map</a> · <a href="#smart-home-watch">Smart home watch</a> · <a href="#iphone-app--face-id">iPhone app &amp; Face ID</a></li>
+<li><a href="#what-sentinel-can-see-on-your-network">What Sentinel can see</a></li>
+<li><a href="#install">Install</a></li>
+<li><a href="#requirements">Requirements</a></li>
+<li><a href="#privacy">Privacy</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#join-the-development-community">Join the development community</a></li>
+<li><a href="#licence">Licence</a></li>
+</ul>
+<h2 id="features-at-a-glance">Features at a glance</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Live overview</strong></td>
+<td>Speed in and out, every device online, alerts, internet health, all on one screen</td>
+</tr>
+<tr>
+<td><strong>Devices</strong></td>
+<td>Every device identified by maker and type; new devices flagged; per-device traffic history, priority and controls</td>
+</tr>
+<tr>
+<td><strong>Firewall per device</strong></td>
+<td>Cut internet, block traffic types, quarantine new devices, bedtime schedules</td>
+</tr>
+<tr>
+<td><strong>Traffic inspector</strong></td>
+<td>Wireshark-style live list, display filters, packet capture to .pcap, Conversations, Endpoints, Protocols, I/O graph and Expert info, each explained in plain English</td>
+</tr>
+<tr>
+<td><strong>Leak finder</strong></td>
+<td>Privacy report per device: TV viewing-data tracking (ACR), ads, telemetry, uploads, unencrypted traffic; one-tap blocking</td>
+</tr>
+<tr>
+<td><strong>Usage tracker</strong></td>
+<td>Which apps and sites each device uses, for how long and how much data, for today, 7 or 30 days</td>
+</tr>
+<tr>
+<td><strong>Ports &amp; connections</strong></td>
+<td>Which devices use which ports, live connections per device, alerts for risky ports</td>
+</tr>
+<tr>
+<td><strong>Shield</strong></td>
+<td>Network-wide ad, tracker, malware and phishing blocking; app block rules on a schedule (WhatsApp, TikTok…)</td>
+</tr>
+<tr>
+<td><strong>Alarm &amp; cameras</strong></td>
+<td>Home / Night / Away modes, live camera view, motion and tamper alerts with pictures and 30-second clips, sirens, alarm-panel link</td>
+</tr>
+<tr>
+<td><strong>Guest Wi-Fi</strong></td>
+<td>One button: new guests get 30 minutes, then need a code from you; Wi-Fi QR code</td>
+</tr>
+<tr>
+<td><strong>VPN per device</strong></td>
+<td>Several WireGuard / OpenVPN services, chosen per device, with a kill switch</td>
+</tr>
+<tr>
+<td><strong>Smart priority</strong></td>
+<td>Bandwidth hogs slowed in favour of important devices, automatically</td>
+</tr>
+<tr>
+<td><strong>Internet health</strong></td>
+<td>Scheduled speed tests, ping, traceroute, outage alerts, one-tap ISP switching with automatic rollback</td>
+</tr>
+<tr>
+<td><strong>Home map</strong></td>
+<td>Draw your home with room blocks, place each router and mesh satellite, and see every device live around the one it's connected to</td>
+</tr>
+<tr>
+<td><strong>Smart home watch</strong></td>
+<td>IoT devices found automatically; critical alerts (even on silent) when one goes offline</td>
+</tr>
+<tr>
+<td><strong>History</strong></td>
+<td>Every lookup and alert per device, kept 2 years, with CSV export</td>
+</tr>
+<tr>
+<td><strong>iPhone app</strong></td>
+<td>Native look, light and dark mode, home-screen app with Face ID sign-in</td>
+</tr>
+</tbody>
+</table>
+<h2 id="screenshots">Screenshots</h2>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/overview.webp" /><figcaption>
+<tr>
+<th>Overview</figcaption></figure><figure><img loading="lazy" alt="" src="guide/devices.webp" /><figcaption>Devices</figcaption></figure><figure><img loading="lazy" alt="" src="guide/device.webp" /><figcaption>A device</figcaption></figure><figure><img loading="lazy" alt="" src="guide/device-usage.webp" /><figcaption>Device usage</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/traffic.webp" /><figcaption>
+<tr>
+<th>Traffic: Live</figcaption></figure><figure><img loading="lazy" alt="" src="guide/traffic-tv.webp" /><figcaption>Filtered to a TV</figcaption></figure><figure><img loading="lazy" alt="" src="guide/packet.webp" /><figcaption>Packet details</figcaption></figure><figure><img loading="lazy" alt="" src="guide/analyse.webp" /><figcaption>Analyse tools</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/expert.webp" /><figcaption>
+<tr>
+<th>Expert info</figcaption></figure><figure><img loading="lazy" alt="" src="guide/conversations.webp" /><figcaption>Conversations</figcaption></figure><figure><img loading="lazy" alt="" src="guide/io-graph.webp" /><figcaption>I/O graph</figcaption></figure><figure><img loading="lazy" alt="" src="guide/capture.webp" /><figcaption>Packet capture</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/leaks.webp" /><figcaption>
+<tr>
+<th>Leaks</figcaption></figure><figure><img loading="lazy" alt="" src="guide/privacy-report.webp" /><figcaption>Privacy report</figcaption></figure><figure><img loading="lazy" alt="" src="guide/usage.webp" /><figcaption>Usage tracker</figcaption></figure><figure><img loading="lazy" alt="" src="guide/ports.webp" /><figcaption>Ports</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/shield.webp" /><figcaption>
+<tr>
+<th>Shield</figcaption></figure><figure><img loading="lazy" alt="" src="guide/alarm.webp" /><figcaption>Alarm</figcaption></figure><figure><img loading="lazy" alt="" src="guide/alarm-event.webp" /><figcaption>Alarm event</figcaption></figure><figure><img loading="lazy" alt="" src="guide/guest.webp" /><figcaption>Guest Wi-Fi</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/guest-portal.webp" /><figcaption>
+<tr>
+<th>Guest sign-in page</figcaption></figure><figure><img loading="lazy" alt="" src="guide/guest-port.webp" /><figcaption>Sign-in page port</figcaption></figure><figure><img loading="lazy" alt="" src="guide/internet.webp" /><figcaption>Internet health</figcaption></figure><figure><img loading="lazy" alt="" src="guide/iot.webp" /><figcaption>Smart home</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/map.webp" /><figcaption>
+<tr>
+<th>Home map</figcaption></figure><figure><img loading="lazy" alt="" src="guide/map-upstairs.webp" /><figcaption>Map upstairs</figcaption></figure><figure><img loading="lazy" alt="" src="guide/map-rooms.webp" /><figcaption>Drawing rooms</figcaption></figure><figure><img loading="lazy" alt="" src="guide/map-routers.webp" /><figcaption>Placing routers</figcaption></figure></div>
+<div class="gallery"><figure><img loading="lazy" alt="" src="guide/vpns.webp" /><figcaption>
+<tr>
+<th>VPNs</figcaption></figure><figure><img loading="lazy" alt="" src="guide/settings.webp" /><figcaption>Settings</figcaption></figure><figure><img loading="lazy" alt="" src="guide/overview-light.webp" /><figcaption>Light mode</figcaption></figure></div>
+<p><em>Screens show the built-in demo network.</em></p>
+<h2 id="what-each-part-does">What each part does</h2>
+<h3 id="overview">Overview</h3>
+<p>The home screen. Live download and upload speed, how many devices are online, internet health, guest Wi-Fi status, the alarm, today's usage, and anything that needs your attention. Tap any card to go deeper.</p>
+<h3 id="devices">Devices</h3>
+<p>Every device that has joined your network, grouped by type (phones, computers, TVs, consoles, smart home, cameras…). Sentinel works out the maker from the device's network address (MAC) and shows its badge. New devices are flagged until you approve them.</p>
+<p>Tap a device to:
+- see its traffic over the last hour to two years
+- set its <strong>priority</strong> for bandwidth
+- turn its <strong>internet off</strong> or on a <strong>bedtime schedule</strong>
+- block traffic types (gaming, streaming, torrents…)
+- choose a <strong>VPN</strong>
+- see today's usage and open connections
+- open its <strong>privacy report</strong> or <strong>inspect its traffic</strong></p>
+<h3 id="traffic-inspector-wireshark-style">Traffic inspector (Wireshark-style)</h3>
+<p><strong>Traffic → Live</strong> is one list of everything on your network, newest first: every DNS lookup, every new connection, and real packets when you capture them. Colours: orange is tracking or data sharing, red is blocked, yellow is unencrypted, blue is encrypted web, purple is a lookup.</p>
+<ul>
+<li><strong>Quick filters and device picker:</strong> Flagged, Blocked, Web, Lookups, Unencrypted, Packets.</li>
+<li><strong>Display filters:</strong> a simplified version of Wireshark's filter language, for example:</li>
+<li><code>device contains "TV" and tls</code></li>
+<li><code>ip.dst == 34.120.1.10</code></li>
+<li><code>tcp.port == 443 or udp.port == 443</code></li>
+<li><code>category == ads || blocked</code></li>
+<li><code>domain matches "(acr|telemetry)"</code></li>
+</ul>
+<p>Tap <strong>?</strong> for tappable examples and the full list of fields.
+- <strong>Packet details:</strong> tap any line to see it layer by layer (Ethernet, IP, TCP/UDP, DNS, TLS server name, HTTP) with the raw bytes. From there:
+  - <strong>follow the conversation</strong>
+  - open the device's privacy report
+  - block that address for that device
+- <strong>Capture packets:</strong> record a device's real packets for 15 seconds to 10 minutes, optionally with a capture filter. They stream into the list and are saved as <strong>.pcap</strong> to open in Wireshark on a computer.
+- <strong>Analyse:</strong> Wireshark's statistics tools, each with a built-in "what this does / when to use it / how" panel:
+  - <strong>Conversations:</strong> device ⇄ server pairs, data each way, duration and ports.
+  - <strong>Endpoints:</strong> every server and address, and which devices used it.
+  - <strong>Protocol hierarchy:</strong> DNS, TLS, QUIC, HTTP and the rest, how much is encrypted.
+  - <strong>I/O graph:</strong> activity over time, with tracking highlighted.
+  - <strong>Expert info:</strong> data sharing, unencrypted connections, malware, DNS bypass, unusual ports and new trackers, each explained.
+- <strong>Export</strong> the filtered list as CSV.</p>
+<h3 id="leak-finder-privacy-reports">Leak finder (privacy reports)</h3>
+<p><strong>Traffic → Leaks</strong> ranks every device by how much it shares, with a plain verdict: <em>Sharing data</em>, <em>Some tracking</em>, <em>Worth a look</em>, <em>Light tracking</em> or <em>Looks clean</em>. A device's <strong>privacy report</strong> shows:</p>
+<ul>
+<li><strong>Shares what you watch:</strong> smart-TV <em>automatic content recognition</em> (ACR) services such as Samsung ACR, LG / Alphonso, Vizio Inscape, Samba TV and Gracenote. ACR fingerprints whatever is on screen, from any input including a laptop on HDMI, and reports it for advertising. The report names the TV settings to switch off.</li>
+<li><strong>Fetches ads / reports how it's used:</strong> advertising and telemetry services.</li>
+<li><strong>Sends more than it receives:</strong> servers that got more data from the device than they sent back.</li>
+<li><strong>Uses unencrypted connections</strong>, <strong>tries to hide its lookups</strong> (DNS bypass), and <strong>uses iCloud Private Relay</strong>. Private Relay is explained as a privacy feature, not a leak.</li>
+</ul>
+<p><strong>Block these for [device]</strong> stops those addresses for that one device; unblock any time.</p>
+<h3 id="usage-tracker">Usage tracker</h3>
+<p>Which apps and sites each device used, for how long and how much data, for today, 7 or 30 days. Tap an app to see who used it and on which days. With connection data, time is measured from real traffic; otherwise it's estimated from lookups.</p>
+<h3 id="ports-connections">Ports &amp; connections</h3>
+<p>Every remote port devices used (443 secure web, 3074 online gaming, 554 camera streams…), how many devices and how much data, plus each device's live connections. Risky ports (Telnet, remote desktop, torrents, file sharing to the internet) trigger an alert.</p>
+<h3 id="shield-ad-tracker-and-threat-blocking">Shield (ad, tracker and threat blocking)</h3>
+<p>Sentinel is your network's DNS, so it can block ads, trackers, malware and phishing for every device, including TVs and consoles that can't run an ad blocker.</p>
+<ul>
+<li><strong>Block lists:</strong> well-known lists, updated automatically.</li>
+<li><strong>Your own lists:</strong> allow and block lists.</li>
+<li><strong>Hidden-lookup protection:</strong> blocks devices that try to skip it with their own encrypted DNS.</li>
+<li><strong>Block rules:</strong> stop WhatsApp, Facebook, TikTok, YouTube, Instagram, Netflix, Roblox or your own app groups on chosen devices at chosen times. Build groups from what you see in the live list.</li>
+<li><strong>Every blocked attempt is recorded</strong>: which device, what it tried to reach, and why it was blocked.</li>
+</ul>
+<h3 id="alarm-cameras">Alarm &amp; cameras</h3>
+<p>Arm the house in <strong>Home</strong>, <strong>Night</strong> or <strong>Away</strong> mode and choose which cameras watch in each.</p>
+<ul>
+<li><strong>Cameras:</strong> from Home Assistant, or straight from Hikvision, Dahua, Reolink, EZVIZ, Tapo, Uniview or any snapshot / RTSP camera.</li>
+<li><strong>Live view:</strong> a camera grid and full-screen live view.</li>
+<li><strong>Motion:</strong> from the camera's motion sensor, or Sentinel comparing pictures. It ignores lights switching on and night mode.</li>
+<li><strong>When the alarm goes off:</strong></li>
+<li>a critical iPhone alert with a picture</li>
+<li>a 30-second clip saved to Home Assistant's media folder</li>
+<li>optional sirens, lights or scripts</li>
+<li><strong>Offline or tampered cameras</strong> alert you, critically when the alarm is armed.</li>
+<li><strong>Existing alarm panels</strong> (via Home Assistant) can be armed, disarmed and kept in sync.</li>
+</ul>
+<h3 id="guest-wi-fi">Guest Wi-Fi</h3>
+<p>One button. While it's on:
+1. New devices get <strong>30 minutes</strong> of internet. You can change the time.
+2. Their phone pops up a sign-in page with a countdown.
+3. You get a push with each guest's <strong>6-digit code</strong>.
+4. A correct code lets them stay for good, for a day, a week or 30 days. No code means they're blocked when the time runs out.</p>
+<p>You can approve, extend or block guests from the app, and show a QR code so guests can join your Wi-Fi. The sign-in page's port is adjustable and lists the ports already in use. Only port 80 pops up by itself; on other ports guests open a link or QR code.</p>
+<h3 id="vpns-per-device">VPNs per device</h3>
+<p>Add several WireGuard or OpenVPN services (paste or import the config) and choose which device uses which, with a kill switch so nothing leaks if a tunnel drops. Works on an OpenWrt Cudy, through Home Assistant (gateway mode), or with the Cudy's own VPN.</p>
+<h3 id="internet-health-isp-switching">Internet health &amp; ISP switching</h3>
+<ul>
+<li><strong>Speed and line checks:</strong></li>
+<li>scheduled and on-demand speed tests</li>
+<li>ping and traceroute with history</li>
+<li>continuous connection monitoring with outage alerts</li>
+<li><strong>ISP switching:</strong> save several internet logins (PPPoE accounts, other ISPs) and switch with one tap. If the new one doesn't come online within 90 seconds, Sentinel switches back automatically.</li>
+</ul>
+<h3 id="home-map">Home map</h3>
+<p>Draw your home floor by floor with room blocks, or start from an apartment, house or double-storey layout, then place each router and mesh satellite where it stands. Every online device appears live around the router it's actually connected to: dashed lines for Wi-Fi, solid for cable, with band, signal and speed in the list below. Pin wired devices to a room. Each device's page shows where it is, e.g. <em>Lounge · Ground floor</em>.</p>
+<h3 id="smart-home-watch">Smart home watch</h3>
+<p>Smart plugs, cameras, speakers and sensors are found and grouped automatically. Mark the critical ones (the fish-tank pump, the geyser) and get a <strong>critical alert that rings even on silent</strong> if they drop off the network, plus a "back online" message.</p>
+<h3 id="iphone-app-face-id">iPhone app &amp; Face ID</h3>
+<p>Open Sentinel from the Home Assistant app, or add the direct link (<code>https://sentinel.home.arpa:8443</code>) to your home screen. It's protected by a password, and Face ID unlocks it via passkeys. The app has light and dark mode, plus 2 years of searchable history with CSV export.</p>
+<h2 id="what-sentinel-can-see-on-your-network">What Sentinel can see on your network</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Stock Cudy firmware</th>
+<th>Cudy on OpenWrt (SSH)</th>
+<th>Devices routed through Home Assistant</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Devices, speeds, new-device alerts</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Every DNS lookup per device (Shield, Leaks, Usage)</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Connections, ports, upload vs download</td>
+<td>–</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Packet capture (.pcap)</td>
+<td>Home Assistant's own traffic only</td>
+<td>✅ (<code>opkg install tcpdump-mini</code>)</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Firewall, speed limits on the router</td>
+<td>Internet on/off</td>
+<td>✅ full</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<p>Encrypted content (HTTPS, QUIC, encrypted DNS) can't be read by Sentinel, Wireshark or anyone else. You see <strong>who talked to where, when and how much</strong>, which is what you need to find leaks.</p>
+<h2 id="install">Install</h2>
+<ol>
+<li>In Home Assistant: <strong>Settings → Add-ons → Add-on Store → ⋮ → Repositories</strong>, and add <code>https://github.com/JonPallatte/home-cloud-apps</code>.
+   Or copy the <code>cudy_sentinel</code> folder into your <code>/addons</code> folder and choose <strong>⋮ → Check for updates</strong>.</li>
+<li>Install <strong>Cudy Sentinel</strong>, start it, and open it from the sidebar.</li>
+<li>Sign in to your Cudy router in the app (<strong>Settings → Routers</strong>).</li>
+<li>Point your router's DNS at Home Assistant's address, so Shield, Leaks and Usage see every lookup.</li>
+<li>On your iPhone, open the direct link, set a password, enable Face ID and <strong>Add to Home Screen</strong>.</li>
+</ol>
+<p>The full guide is in cudy_sentinel/DOCS.md, and also inside the app under <strong>Settings → User guide</strong>. Changes are listed in the CHANGELOG.</p>
+<p><strong>Prefer it ready-made?</strong> Pre-installed boxes are available:
+- <strong>Sentinel Lite:</strong> HP t430, 2 GB / 32 GB, R999
+- <strong>Sentinel Pro:</strong> HP t530, 16 GB / 128 GB SSD, upgradable to 512 GB, from R2,399</p>
+<p>The software on its own is R199 once-off, with all updates included.</p>
+<h2 id="requirements">Requirements</h2>
+<ul>
+<li>Home Assistant OS or Supervised, on amd64 or aarch64 hardware.</li>
+<li>One or more Cudy routers (stock firmware or OpenWrt).</li>
+<li>For the alarm: cameras in Home Assistant, or cameras with a snapshot or RTSP address.</li>
+<li>For packet capture: an OpenWrt Cudy with tcpdump, or devices routed through Home Assistant.</li>
+</ul>
+<h2 id="privacy">Privacy</h2>
+<p>Everything Sentinel collects stays on your Home Assistant machine: logs, usage, captures and camera clips. Nothing is sent anywhere except the alerts you choose to receive through the Home Assistant app. The usage tracker and inspector show what devices on your network do, so let the people in your home know they're switched on.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>New features don't show after updating</td>
+<td>Fully close and reopen the app. Check <strong>Settings → Version</strong>. Since 0.6.1 the app reloads itself if it's showing old screens.</td>
+</tr>
+<tr>
+<td>A block rule doesn't stop an app</td>
+<td>Check the device page for <strong>Not using Sentinel for lookups</strong>. Keep <strong>Apply straight away</strong> on in the rule. On OpenWrt, server addresses are blocked too. See <em>Why a block might not work</em> in the docs.</td>
+</tr>
+<tr>
+<td>No devices / data</td>
+<td>Sign in to the router under <strong>Settings → Routers</strong> and check the password; the add-on log shows connection errors.</td>
+</tr>
+<tr>
+<td>Shield, Leaks or Usage are empty</td>
+<td>Your router must hand out Home Assistant's address as DNS (Cudy app → Network → LAN / DHCP → DNS).</td>
+</tr>
+<tr>
+<td>Ports, uploads and capture say they need connection data</td>
+<td>Use a Cudy on OpenWrt added with SSH (and <code>opkg install tcpdump-mini</code> for capture), or route devices through Home Assistant.</td>
+</tr>
+<tr>
+<td>Guest sign-in page doesn't pop up</td>
+<td>It must be on port 80, and DNS must point to Home Assistant. See <strong>Guest Wi-Fi → Sign-in page</strong> for what uses port 80.</td>
+</tr>
+<tr>
+<td>Face ID option missing</td>
+<td>Open the direct link over HTTPS and install the certificate profile from <strong>Settings → Direct link</strong>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="join-the-development-community">Join the development community</h2>
+<p>Bug reports, ideas and pull requests are welcome. See CONTRIBUTING.md.</p>
+<ul>
+<li><strong>Found a bug?</strong> Open an issue with your router model and the add-on log.</li>
+<li><strong>Have an idea?</strong> Open a feature request or start a discussion.</li>
+<li><strong>Want to code?</strong> Sentinel runs in <strong>demo mode</strong> on any PC, with a simulated network, cameras, guests and a TV that leaks, so no router is needed.</li>
+</ul>
+<h2 id="licence">Licence</h2>
+<p>GPL-3.0. Bundles the Cudy LuCI client from <a href="https://github.com/usersaynoso/ha-cudy-router">usersaynoso/ha-cudy-router</a> (GPL-3.0), unmodified, in <code>cudy_sentinel/app/vendor/cudy_luci</code>.</p>
+<p>Cudy is a trademark of its owner. Cudy Sentinel is independent and not affiliated with or endorsed by Cudy. Wireshark is a trademark of the Wireshark Foundation; Sentinel is not affiliated with it.</p>
+<p style="color:var(--label2);font-size:13px;text-align:center;margin-top:40px">Cudy Sentinel 0.8.1</p>
+</main></body></html>

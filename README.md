@@ -1,6 +1,8 @@
-# Home Cloud apps for Home Assistant
+# Jon Pallatte's Home Assistant apps
 
-Self-hosted replacements for iCloud features, running as Home Assistant apps (add-ons) on your own hardware.
+Self-hosted replacements for iCloud features, and network security for Cudy routers, running as Home Assistant apps (add-ons) on your own hardware.
+
+[![Add this repository to your Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FJonPallatte%2Fhome-cloud-apps)
 
 | App | Version | What it does |
 |---|---|---|
@@ -8,6 +10,7 @@ Self-hosted replacements for iCloud features, running as Home Assistant apps (ad
 | [Find My Tracker](findmy_tracker) | 1.1.2 | Signs in to iCloud and shows where your family's Apple devices are on a map, with up to two years of history. |
 | [iPhone Backup](iphone_backup) | 1.0.3 | Full encrypted iPhone backups over USB or Wi-Fi, nightly, with dated versions and restore. |
 | [Calendar & Contacts](radicale) | 1.0.1 | CalDAV / CardDAV server (Radicale) for iPhone and Mac calendars and contacts, with a shared family account. |
+| [Cudy Sentinel](cudy_sentinel) | 0.8.1 | Security, privacy and control for Cudy routers: Wireshark-style traffic inspector and packet capture, a leak finder for TVs that share what you watch, ad and app blocking, usage tracker, home network map, camera alarm, guest Wi-Fi codes, VPNs per device and ISP switching. |
 
 ## Screenshots
 
@@ -23,9 +26,19 @@ All screenshots use demo data.
 | **Calendar & Contacts** | **Apps health** |
 | ![Calendar & Contacts](images/calendar-contacts.png) | ![Apps](images/home-cloud-apps.png) |
 
+### Cudy Sentinel
+
+| Overview | Traffic inspector | Privacy report | Home map |
+|---|---|---|---|
+| ![Overview](images/cudy-sentinel/overview.png) | ![Traffic inspector](images/cudy-sentinel/traffic-tv.png) | ![Privacy report](images/cudy-sentinel/privacy-report.png) | ![Home map](images/cudy-sentinel/map.png) |
+| **Alarm & cameras** | **Usage tracker** | **Guest Wi-Fi** | **Leak finder** |
+| ![Alarm](images/cudy-sentinel/alarm.png) | ![Usage](images/cudy-sentinel/usage.png) | ![Guest Wi-Fi](images/cudy-sentinel/guest.png) | ![Leaks](images/cudy-sentinel/leaks.png) |
+
+All Cudy Sentinel screens, with a feature-by-feature tour: [cudy_sentinel/README.md](cudy_sentinel/README.md).
+
 ## Install
 
-1. In Home Assistant go to **Settings → Apps → App store**, open the **⋮** menu and choose **Repositories**.
+1. Tap **Add repository** above, or in Home Assistant go to **Settings → Apps → App store**, open the **⋮** menu and choose **Repositories**.
 2. Add `https://github.com/JonPallatte/home-cloud-apps` and close the dialog.
 3. The apps appear in the store under **Home Cloud apps**. Install, configure and start them as usual.
 
@@ -35,4 +48,22 @@ Each app has its own `DOCS.md` (shown on its Documentation tab) and `CHANGELOG.m
 
 Home Assistant checks this repository for new versions automatically. When an app's `version` in its `config.yaml` goes up, an **Update** button appears for it under **Settings → Apps**. To check straight away, open the App store's **⋮** menu and choose **Check for updates**.
 
+## Moving an app from a local folder to this repository
+
+If you installed an app by copying its folder into `/addons`, Home Assistant treats the version from this repository as a separate app with its own storage. For Cudy Sentinel:
+
+1. In the old (local) Cudy Sentinel, go to **Settings → Download a backup**.
+2. **Stop** the old app. Both use the same network ports, so only one can run at a time.
+3. Install Cudy Sentinel from this repository and start it.
+4. In the new one, go to **Settings → Restore from a backup** and choose the file. It restarts with your routers, rules, passkeys and history back. Camera clips are in Home Assistant's media folder and carry over by themselves.
+5. Once you're happy, uninstall the local app and delete its folder from `/addons`.
+
+The backup contains the app's security keys, so keep the file somewhere private.
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Built for Home Assistant OS on amd64 and aarch64. These apps are personal projects, provided as-is.
+
+Cudy Sentinel is GPL-3.0 (see its folder). Cudy is a trademark of its owner; Cudy Sentinel is independent and not affiliated with Cudy.

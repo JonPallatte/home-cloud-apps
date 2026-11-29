@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>(function(){try{var t=localStorage.getItem("cs_theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Set up Cudy Sentinel on your iPhone</title>
+<style>
+:root { --bg:#f2f2f7; --card:#fff; --label:#000; --label2:rgba(60,60,67,.6); --blue:#007aff; --sep:rgba(60,60,67,.2); color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#000; --card:#1c1c1e; --label:#fff; --label2:rgba(235,235,245,.6); --blue:#0a84ff; --sep:rgba(84,84,88,.6); } }
+:root[data-theme="dark"] { --bg:#000; --card:#1c1c1e; --label:#fff; --label2:rgba(235,235,245,.6); --blue:#0a84ff; --sep:rgba(84,84,88,.6); color-scheme: dark; }
+body { margin:0; background:var(--bg); color:var(--label); font:17px/1.4 -apple-system,system-ui,sans-serif; letter-spacing:-.4px;
+  padding: calc(env(safe-area-inset-top) + 28px) 16px calc(env(safe-area-inset-bottom) + 40px); }
+main { max-width:560px; margin:0 auto; }
+.hero { text-align:center; margin-bottom:26px; }
+.hero img { width:80px; height:80px; border-radius:18px; }
+h1 { font-size:28px; margin:14px 0 6px; }
+.sub { color:var(--label2); font-size:15px; }
+ol { list-style:none; padding:0; margin:0; counter-reset:s; background:var(--card); border-radius:14px; overflow:hidden; }
+li { counter-increment:s; padding:16px 16px 16px 58px; position:relative; }
+li + li { border-top:.5px solid var(--sep); }
+li::before { content:counter(s); position:absolute; left:16px; top:15px; width:28px; height:28px; border-radius:50%; background:var(--blue);
+  color:#fff; font-weight:600; font-size:15px; display:grid; place-items:center; }
+li b { display:block; margin-bottom:2px; }
+li span { color:var(--label2); font-size:15px; }
+.btn { display:block; margin-top:12px; background:var(--blue); color:#fff; text-decoration:none; text-align:center; padding:13px; border-radius:12px; font-weight:600; }
+.code { font-family:ui-monospace,Menlo,monospace; font-size:12px; word-break:break-all; color:var(--label2); }
+.foot { color:var(--label2); font-size:13px; margin:14px 16px 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero"><img src="/icon-180.png" alt=""><h1>Open Sentinel with Face ID</h1>
+    <div class="sub">A secure link to your network app, just for devices at home. One-time setup, about a minute.</div></div>
+  <ol>
+    <li><b>Download the security profile</b><span>It lets your iPhone trust Sentinel's private https link. It can only be used for {{HOSTNAME}} and local network addresses.</span>
+      <a class="btn" href="/setup/ca.mobileconfig" id="dl">Download profile</a></li>
+    <li><b>Install it</b><span>Open <i>Settings</i> → <i>Profile Downloaded</i> (near the top) → <i>Install</i>, and enter your iPhone passcode.</span></li>
+    <li><b>Trust it</b><span><i>Settings</i> → <i>General</i> → <i>About</i> → <i>Certificate Trust Settings</i> → switch on <i>Cudy Sentinel local CA</i>.</span></li>
+    <li><b>Open your link</b><span>Sign in with your Sentinel password, then tap <i>Turn on Face ID</i>.</span>
+      <a class="btn" href="{{SECURE_URL}}">Open {{HOSTNAME}}</a></li>
+    <li><b>Add it to your Home Screen</b><span>In Safari tap <i>Share</i> → <i>Add to Home Screen</i>. It opens full-screen like an app.</span></li>
+  </ol>
+  <p class="foot">The name {{HOSTNAME}} is answered by Sentinel's DNS shield, so your iPhone needs to be on your home Wi-Fi (or Tailscale) with the shield as its DNS. If it doesn't load, use {{IP_URL}} with your password (Face ID needs the name).</p>
+  <p class="foot">Certificate fingerprint (SHA-256):<br><span class="code">{{FINGERPRINT}}</span></p>
+</main>
+<script>if (document.body && "{{HAS_CA}}" !== "1") { document.getElementById("dl").outerHTML = "<span class='sub'>Using your own certificate - nothing to install.</span>"; }</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+configuration:
+  routers:
+    name: Routers
+    description: >-
+      Optional: you can sign in from the app instead (Network > Settings > Routers).
+      Your Cudy routers. type "cudy_stock" logs into the normal Cudy web page
+      (host like http://192.168.10.1, username admin). type "openwrt_ssh" is for
+      Cudy routers flashed with OpenWrt (host 192.168.1.1, username root) and
+      unlocks protocol blocking and throttling. Mesh nodes are picked up through
+      the main router automatically.
+  poll_interval:
+    name: Background poll interval (seconds)
+    description: >-
+      How often to read the routers while nobody has the app open. While the
+      app is open it reads every 2 seconds (change in the app's Settings).
+  wan_down_mbps:
+    name: Line download speed (Mbit/s)
+    description: Your fibre package download speed. Used for congestion and Smart priority.
+  wan_up_mbps:
+    name: Line upload speed (Mbit/s)
+  dns_enabled:
+    name: DNS shield
+    description: Ad blocking, threat blocking and per-device traffic filtering.
+  dns_port:
+    name: DNS port
+    description: Keep 53 so devices can use it. Change only if another DNS add-on owns port 53.
+  upstream_dns:
+    name: Upstream DNS servers
+    description: Where allowed lookups are sent. Use ip or ip:port.
+  notify_service:
+    name: Notify service
+    description: >-
+      Optional, e.g. notify.mobile_app_jons_iphone for push alerts on your phone.
+  direct_access_password:
+    name: Direct link password (optional)
+    description: >-
+      Easier: set it in the app under Settings > Direct link & Face ID. Used only
+      if no password has been set in the app yet.
+  direct_port:
+    name: Direct link port
+    description: HTTPS port for https://sentinel.home.arpa:8443 (Face ID sign-in).
+  guest_portal_port:
+    name: Guest sign-in page port
+    description: >-
+      Starting port for the guest sign-in page. You can change it any time in the
+      app (Guest Wi-Fi → Sign-in page), which overrides this. Only port 80 pops up
+      on guests' phones by itself.
+  local_hostname:
+    name: Direct link name
+    description: >-
+      Name your iPhone opens. The DNS shield answers it with Home Assistant's IP.
+      If you use your own certificate (tls_certfile), use the name on it.
+  tls_certfile:
+    name: Own certificate (optional)
+    description: e.g. /ssl/fullchain.pem from the Let's Encrypt or DuckDNS add-on.
+  tls_keyfile:
+    name: Own certificate key (optional)
+    description: e.g. /ssl/privkey.pem
+  vpn_gateway:
+    name: VPN gateway mode
+    description: >-
+      Lets the add-on run WireGuard/OpenVPN tunnels on the Home Assistant machine
+      for devices that use Home Assistant as their gateway. Needed for multiple
+      VPNs with the stock Cudy firmware.
+  demo_mode:
+    name: Demo mode
+    description: Simulated network so you can explore the app without a router.
+  log_level:
+    name: Log level

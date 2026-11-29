@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .DS_Store
 *.zip
+/data/
+*.db
+options.json

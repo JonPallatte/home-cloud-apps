@@ -1,0 +1,11 @@
+aiohttp>=3.9,<4
+dnslib>=0.9.24
+asyncssh>=2.14
+requests>=2.31
+beautifulsoup4>=4.12
+cryptography>=42
+python-dateutil>=2.8
+webauthn>=2.0,<4
+netaddr>=1.2
+Pillow>=10
+qrcode>=7.4

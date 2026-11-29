@@ -1,0 +1,37 @@
+name: Check add-ons
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Python checks
+        run: |
+          pip install pyflakes pyyaml
+          python -m pyflakes cudy_sentinel/app/*.py cudy_sentinel/app/drivers/*.py tools/*.py
+      - name: App script
+        run: node --check cudy_sentinel/app/static/app.js
+      - name: Add-on config is valid and versions match
+        run: |
+          python - <<'PY'
+          import re, yaml, sys
+          cfg = yaml.safe_load(open("cudy_sentinel/config.yaml"))
+          for k in ("name", "version", "slug", "arch"):
+              assert k in cfg, f"config.yaml missing {k}"
+          web = re.search(r'VERSION = "([^"]+)"', open("cudy_sentinel/app/web.py").read()).group(1)
+          if web != cfg["version"]:
+              sys.exit(f"web.py VERSION {web} != config.yaml version {cfg['version']}")
+          if not re.search(r"^## " + re.escape(cfg["version"]) + r"$", open("cudy_sentinel/CHANGELOG.md").read(), re.M):
+              sys.exit(f"CHANGELOG.md has no entry for {cfg['version']}")
+          print("ok", cfg["slug"], cfg["version"])
+          PY
