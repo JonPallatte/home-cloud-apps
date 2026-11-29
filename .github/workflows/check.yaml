@@ -35,3 +35,19 @@ jobs:
               sys.exit(f"CHANGELOG.md has no entry for {cfg['version']}")
           print("ok", cfg["slug"], cfg["version"])
           PY
+      - name: MBO Aircon checks
+        run: |
+          python -m pyflakes mbo_aircon/app/*.py
+          python - <<'PY'
+          import re, yaml, sys
+          cfg = yaml.safe_load(open("mbo_aircon/config.yaml"))
+          v = cfg["version"]
+          for f, pat in (("mbo_aircon/Dockerfile", r'ADDON_VERSION=([\d.]+)'),
+                         ("mbo_aircon/app/server.py", r'"ADDON_VERSION", "([^"]+)"')):
+              found = re.search(pat, open(f).read()).group(1)
+              if found != v:
+                  sys.exit(f"{f} version {found} != config.yaml version {v}")
+          if not re.search(r"^## " + re.escape(v) + r"\b", open("mbo_aircon/CHANGELOG.md").read(), re.M):
+              sys.exit(f"CHANGELOG.md has no entry for {v}")
+          print("ok", cfg["slug"], v)
+          PY

@@ -1,0 +1,19 @@
+configuration:
+  code_set:
+    name: Error code set
+    description: >-
+      Which factory code list to decode errors with. MBO units are rebadged,
+      so "auto" shows every possible meaning. Pick gree, midea or sa_generic
+      once you know who built your unit.
+  poll_seconds:
+    name: Refresh interval (seconds)
+    description: How often the add-on reads the aircon state from Home Assistant.
+  notify_on_error:
+    name: Notify on new error
+    description: Create a Home Assistant notification when a unit reports a new error code.
+  units:
+    name: Aircon units
+    description: >-
+      Optional. Leave empty to show every climate entity. Each item needs
+      "entity" (e.g. climate.lounge) and can have "name", "error_sensor"
+      (a sensor that reports the error code) and its own "code_set".

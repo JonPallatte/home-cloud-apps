@@ -1,0 +1,30 @@
+name: MBO Aircon Control
+version: "1.0.1"
+slug: mbo_aircon
+url: https://github.com/JonPallatte/home-cloud-apps/tree/main/mbo_aircon
+description: Control your WiFi aircon(s) and decode MBO / rebadged split error codes.
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:air-conditioner
+panel_title: Aircon
+homeassistant_api: true
+options:
+  code_set: auto
+  poll_seconds: 5
+  notify_on_error: true
+  units: []
+schema:
+  code_set: list(auto|gree|midea|sa_generic|common)
+  poll_seconds: int(2,60)
+  notify_on_error: bool
+  units:
+    - entity: str
+      name: str?
+      error_sensor: str?
+      code_set: list(auto|gree|midea|sa_generic|common)?

@@ -1,6 +1,6 @@
 # Jon Pallatte's Home Assistant apps
 
-Self-hosted replacements for iCloud features, and network security for Cudy routers, running as Home Assistant apps (add-ons) on your own hardware.
+Self-hosted replacements for iCloud features, network security for Cudy routers, and aircon control, running as Home Assistant apps (add-ons) on your own hardware.
 
 [![Add this repository to your Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FJonPallatte%2Fhome-cloud-apps)
 
@@ -11,6 +11,7 @@ Self-hosted replacements for iCloud features, and network security for Cudy rout
 | [iPhone Backup](iphone_backup) | 1.0.3 | Full encrypted iPhone backups over USB or Wi-Fi, nightly, with dated versions and restore. |
 | [Calendar & Contacts](radicale) | 1.0.1 | CalDAV / CardDAV server (Radicale) for iPhone and Mac calendars and contacts, with a shared family account. |
 | [Cudy Sentinel](cudy_sentinel) | 0.8.1 | Security, privacy and control for Cudy routers: Wireshark-style traffic inspector and packet capture, a leak finder for TVs that share what you watch, ad and app blocking, usage tracker, home network map, camera alarm, guest Wi-Fi codes, VPNs per device and ISP switching. |
+| [MBO Aircon Control](mbo_aircon) | 1.0.1 | Control your WiFi aircon(s) from the sidebar and decode MBO / rebadged split error codes, with alerts and an error history. |
 
 ## Screenshots
 
@@ -36,11 +37,17 @@ All screenshots use demo data.
 
 All Cudy Sentinel screens, with a feature-by-feature tour: [cudy_sentinel/README.md](cudy_sentinel/README.md).
 
+### MBO Aircon Control
+
+| Units | Error codes |
+|---|---|
+| ![MBO Aircon Control](images/mbo-aircon.png) | ![Aircon error codes](images/mbo-aircon-error-codes.png) |
+
 ## Install
 
 1. Tap **Add repository** above, or in Home Assistant go to **Settings → Apps → App store**, open the **⋮** menu and choose **Repositories**.
 2. Add `https://github.com/JonPallatte/home-cloud-apps` and close the dialog.
-3. The apps appear in the store under **Home Cloud apps**. Install, configure and start them as usual.
+3. The apps appear in the store under **Jon Pallatte's Home Assistant apps**. Install, configure and start them as usual.
 
 Each app has its own `DOCS.md` (shown on its Documentation tab) and `CHANGELOG.md`.
 
