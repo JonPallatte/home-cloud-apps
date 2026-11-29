@@ -120,8 +120,8 @@ const DEFAULT_SOLAR = {
   lastCleaned: '',
 };
 
-const LAT = -26.02;
-const LON = 28.01;
+// Fallback until the backend reports Home Assistant's home location (central Johannesburg).
+const FALLBACK_LOCATION = { lat: -26.2041, lon: 28.0473 };
 
 const COOK_PROFILES = {
   beef_fillet: {
@@ -782,6 +782,13 @@ export default function PowerDashboard() {
   const [selected, setSelected] = useState({});
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(new Date());
+  const [location, setLocation] = useState(FALLBACK_LOCATION);
+  useEffect(() => {
+    fetch('api/location')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d && typeof d.lat === 'number' && typeof d.lon === 'number') setLocation({ lat: d.lat, lon: d.lon }); })
+      .catch(() => {});
+  }, []);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [extraSensorValues, setExtraSensorValues] = useState({ networkTraffic: null, phWater: null, gasBraaiTemp: null });
   const [solar, setSolar] = useState(DEFAULT_SOLAR);
@@ -1375,7 +1382,7 @@ export default function PowerDashboard() {
   const storedKwh = (soc / 100) * totalKwh;
   const usableKwh = Math.max(0, storedKwh - floorKwh);
   const daysBuffer = usableKwh / settings.dailyAvgKwh;
-  const sunTimes = calcSunTimes(now, LAT, LON);
+  const sunTimes = calcSunTimes(now, location.lat, location.lon);
   const guidance = getSolarGuidance(now, sunTimes.sunrise, sunTimes.sunset, manualForecast[0] ? manualForecast[0].category : null);
   const isSolarActive = sunTimes.sunrise && sunTimes.sunset && now > sunTimes.sunrise && now < sunTimes.sunset;
   const prediction = predictEndOfDay(now, sunTimes.sunrise, sunTimes.sunset, Number(yieldedToday) || 0, storedKwh, totalKwh, settings.dailyAvgKwh);

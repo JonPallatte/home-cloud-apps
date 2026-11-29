@@ -13,7 +13,7 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 | [Cudy Sentinel](cudy_sentinel) | 0.8.1 | Security, privacy and control for Cudy routers: Wireshark-style traffic inspector and packet capture, a leak finder for TVs that share what you watch, ad and app blocking, usage tracker, home network map, camera alarm, guest Wi-Fi codes, VPNs per device and ISP switching. |
 | [MBO Aircon Control](mbo_aircon) | 1.0.1 | Control your WiFi aircon(s) from the sidebar and decode MBO / rebadged split error codes, with alerts and an error history. |
 | [HomeHost](homehost_panel) | 0.1.2 | Web hosting panel (a mini cPanel): an isolated WordPress server per client with domains, SSL, files, database, backups, staging, SFTP, email and a client portal. |
-| [Power Dashboard](power_dashboard) | 4.3.1 | Solar and battery dashboard for a Luxpower inverter with Hubble batteries: live flow, generation forecast, load automation, load-shedding alerts and payback tracking. |
+| [Power Dashboard](power_dashboard) | 4.3.2 | Solar and battery dashboard for a Luxpower inverter with Hubble batteries: live flow, generation forecast, load automation, load-shedding alerts and payback tracking. |
 | [Solar Matter Bridge](solar_matter_bridge) | 1.0.1 | Shows solar PV power, battery charge and house load in Apple Home over Matter, with live tiles and a pairing QR code in the sidebar. |
 
 ## Screenshots

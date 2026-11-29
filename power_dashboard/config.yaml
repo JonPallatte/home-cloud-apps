@@ -1,5 +1,5 @@
 name: "Power Dashboard"
-version: "4.3.1"
+version: "4.3.2"
 slug: "power_dashboard_beta"
 description: "Home Assistant dashboard for a Luxpower/Hubble solar and battery system - live monitoring, automation rules, forecasting, and ROI tracking"
 url: "https://github.com/JonPallatte/home-cloud-apps/tree/main/power_dashboard"
