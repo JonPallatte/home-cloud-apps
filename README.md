@@ -1,6 +1,6 @@
 # Jon Pallatte's Home Assistant apps
 
-Self-hosted replacements for iCloud features, network security for Cudy routers, and aircon control, running as Home Assistant apps (add-ons) on your own hardware.
+Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
 
 [![Add this repository to your Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FJonPallatte%2Fhome-cloud-apps)
 
@@ -12,6 +12,7 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 | [Calendar & Contacts](radicale) | 1.0.1 | CalDAV / CardDAV server (Radicale) for iPhone and Mac calendars and contacts, with a shared family account. |
 | [Cudy Sentinel](cudy_sentinel) | 0.8.1 | Security, privacy and control for Cudy routers: Wireshark-style traffic inspector and packet capture, a leak finder for TVs that share what you watch, ad and app blocking, usage tracker, home network map, camera alarm, guest Wi-Fi codes, VPNs per device and ISP switching. |
 | [MBO Aircon Control](mbo_aircon) | 1.0.1 | Control your WiFi aircon(s) from the sidebar and decode MBO / rebadged split error codes, with alerts and an error history. |
+| [HomeHost](homehost_panel) | 0.1.2 | Web hosting panel (a mini cPanel): an isolated WordPress server per client with domains, SSL, files, database, backups, staging, SFTP, email and a client portal. |
 
 ## Screenshots
 
@@ -43,6 +44,16 @@ All Cudy Sentinel screens, with a feature-by-feature tour: [cudy_sentinel/README
 |---|---|
 | ![MBO Aircon Control](images/mbo-aircon.png) | ![Aircon error codes](images/mbo-aircon-error-codes.png) |
 
+### HomeHost
+
+| Dashboard | Client site |
+|---|---|
+| ![HomeHost dashboard](images/homehost-dashboard.png) | ![HomeHost site overview](images/homehost-site.png) |
+| **File manager** | **Backups** |
+| ![HomeHost files](images/homehost-files.png) | ![HomeHost backups](images/homehost-backups.png) |
+
+More screens, including email, the new-site wizard and the client portal on a phone: [homehost_panel/README.md](homehost_panel/README.md).
+
 ## Other apps
 
 These apps aren't Home Assistant apps, so they don't appear in the Home Assistant App store. Each folder has its own README with build steps.
@@ -69,7 +80,11 @@ Home Assistant checks this repository for new versions automatically. When an ap
 
 ## Moving an app from a local folder to this repository
 
-If you installed an app by copying its folder into `/addons`, Home Assistant treats the version from this repository as a separate app with its own storage. For Cudy Sentinel:
+If you installed an app by copying its folder into `/addons`, Home Assistant treats the version from this repository as a separate app with its own storage.
+
+**HomeHost:** if the local copy has no sites yet, just uninstall it, delete `/addons/homehost_panel`, then install HomeHost from this repository and turn its Protection mode off. If it already has sites, take a backup of each site, download them, and use **Import archive** on the new install.
+
+For Cudy Sentinel:
 
 1. In the old (local) Cudy Sentinel, go to **Settings → Download a backup**.
 2. **Stop** the old app. Both use the same network ports, so only one can run at a time.

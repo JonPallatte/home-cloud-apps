@@ -1,0 +1,30 @@
+name: HomeHost
+version: "0.1.2"
+slug: homehost_panel
+description: Self-hosted WordPress hosting panel - spin up isolated client servers, domains, SSL, files, databases, backups, staging, SFTP and email.
+url: https://github.com/JonPallatte/home-cloud-apps/tree/main/homehost_panel
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+ingress_stream: false
+panel_icon: mdi:server-network
+panel_title: HomeHost
+panel_admin: true
+# Needed to create the per-client containers (WordPress, MariaDB, Caddy, cloudflared, SFTP, mail).
+# Home Assistant requires Protection mode to be OFF for this add-on.
+docker_api: true
+hassio_api: false
+homeassistant_api: false
+ports:
+  8100/tcp: 8100
+ports_description:
+  8100/tcp: Client portal (optional direct access - normally reached through your panel domain)
+options:
+  log_level: info
+schema:
+  log_level: list(debug|info|warning|error)
