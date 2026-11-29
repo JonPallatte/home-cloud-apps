@@ -1,6 +1,6 @@
 # Jon Pallatte's Home Assistant apps
 
-Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, solar readings in Apple Home, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
+Self-hosted replacements for iCloud features, network security for Cudy routers, aircon control, a solar and battery dashboard, solar readings in Apple Home, and web hosting for client websites, running as Home Assistant apps (add-ons) on your own hardware.
 
 [![Add this repository to your Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FJonPallatte%2Fhome-cloud-apps)
 
@@ -13,6 +13,7 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 | [Cudy Sentinel](cudy_sentinel) | 0.8.1 | Security, privacy and control for Cudy routers: Wireshark-style traffic inspector and packet capture, a leak finder for TVs that share what you watch, ad and app blocking, usage tracker, home network map, camera alarm, guest Wi-Fi codes, VPNs per device and ISP switching. |
 | [MBO Aircon Control](mbo_aircon) | 1.0.1 | Control your WiFi aircon(s) from the sidebar and decode MBO / rebadged split error codes, with alerts and an error history. |
 | [HomeHost](homehost_panel) | 0.1.2 | Web hosting panel (a mini cPanel): an isolated WordPress server per client with domains, SSL, files, database, backups, staging, SFTP, email and a client portal. |
+| [Power Dashboard](power_dashboard) | 4.3.1 | Solar and battery dashboard for a Luxpower inverter with Hubble batteries: live flow, generation forecast, load automation, load-shedding alerts and payback tracking. |
 | [Solar Matter Bridge](solar_matter_bridge) | 1.0.1 | Shows solar PV power, battery charge and house load in Apple Home over Matter, with live tiles and a pairing QR code in the sidebar. |
 
 ## Screenshots
@@ -55,6 +56,12 @@ All Cudy Sentinel screens, with a feature-by-feature tour: [cudy_sentinel/README
 
 More screens, including email, the new-site wizard and the client portal on a phone: [homehost_panel/README.md](homehost_panel/README.md).
 
+### Power Dashboard
+
+| Overview | Battery & flow | Loads & automation |
+|---|---|---|
+| ![Power Dashboard overview](images/power-dashboard-overview.png) | ![Battery and flow](images/power-dashboard-battery-flow.png) | ![Loads and automation](images/power-dashboard-loads.png) |
+
 ### Solar Matter Bridge
 
 | Live readings | Pairing |
@@ -90,6 +97,8 @@ Home Assistant checks this repository for new versions automatically. When an ap
 If you installed an app by copying its folder into `/addons`, Home Assistant treats the version from this repository as a separate app with its own storage.
 
 **HomeHost:** if the local copy has no sites yet, just uninstall it, delete `/addons/homehost_panel`, then install HomeHost from this repository and turn its Protection mode off. If it already has sites, take a backup of each site, download them, and use **Import archive** on the new install.
+
+**Power Dashboard:** in the old copy go to **System → Backup & restore → Export backup**, stop it, install Power Dashboard from this repository, then use **Restore from backup** in the new one. Uninstall the old copy once your figures look right.
 
 For Cudy Sentinel:
 
