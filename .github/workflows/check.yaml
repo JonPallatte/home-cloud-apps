@@ -51,3 +51,23 @@ jobs:
               sys.exit(f"CHANGELOG.md has no entry for {v}")
           print("ok", cfg["slug"], v)
           PY
+      - name: Solar Matter Bridge checks
+        run: |
+          node --check solar_matter_bridge/app/index.js
+          python - <<'PY'
+          import json, re, yaml, sys
+          cfg = yaml.safe_load(open("solar_matter_bridge/config.yaml"))
+          v = cfg["version"]
+          docker = open("solar_matter_bridge/Dockerfile").read()
+          found = {
+              "Dockerfile APP_VERSION": re.search(r"APP_VERSION=([\d.]+)", docker).group(1),
+              "Dockerfile io.hass.version": re.search(r'io\.hass\.version="([^"]+)"', docker).group(1),
+              "app/package.json": json.load(open("solar_matter_bridge/app/package.json"))["version"],
+          }
+          for where, ver in found.items():
+              if ver != v:
+                  sys.exit(f"{where} {ver} != config.yaml version {v}")
+          if not re.search(r"^## " + re.escape(v) + r"$", open("solar_matter_bridge/CHANGELOG.md").read(), re.M):
+              sys.exit(f"CHANGELOG.md has no entry for {v}")
+          print("ok", cfg["slug"], v)
+          PY
