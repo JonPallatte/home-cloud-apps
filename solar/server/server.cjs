@@ -557,9 +557,33 @@ app.post('/api/ha/call-service', async (req, res) => {
 // to know what happened on days before it was watching.
 const TRACKER_FILE = '/data/daily-tracker.json';
 const DAILY_LOG_FILE = '/data/daily-capture-log.json';
-const LAT = -26.2041; // central Johannesburg (archived copy)
-const LON = 28.0473;
+// Location for the weather forecast, sunrise/sunset and EskomSePush nearby reports comes from
+// Home Assistant's own home location (Settings -> System -> General), so nothing about where
+// this runs is baked into the code. The fallback is only used if Home Assistant can't be reached.
+const FALLBACK_LAT = -26.2041; // central Johannesburg
+const FALLBACK_LON = 28.0473;
+let cachedLocation = null;
 let cachedTimezone = null;
+
+async function getLocation() {
+  if (cachedLocation) return cachedLocation;
+  const token = process.env.SUPERVISOR_TOKEN;
+  if (token) {
+    try {
+      const r = await fetch('http://supervisor/core/api/config', { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) {
+        const data = await r.json();
+        if (typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+          cachedLocation = { lat: data.latitude, lon: data.longitude, source: 'home_assistant' };
+          return cachedLocation;
+        }
+      }
+    } catch (e) {
+      // fall through to the fallback below; tried again on the next call
+    }
+  }
+  return { lat: FALLBACK_LAT, lon: FALLBACK_LON, source: 'fallback' };
+}
 
 // Every metric we watch, and which saved entity-ID field it reads from. PV1/PV2 are the trigger
 // for "a new day has started" (most reliable - solar reliably hits zero overnight); the others
@@ -645,7 +669,8 @@ function categorizeWeatherCode(code) {
 // auto-captured days get a real category instead of needing the user to set one by hand.
 async function fetchHistoricalWeatherCategory(dateStr) {
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&daily=weather_code&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
+    const { lat, lon } = await getLocation();
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=weather_code&start_date=${dateStr}&end_date=${dateStr}&timezone=auto`;
     const r = await fetch(url);
     if (!r.ok) return null;
     const data = await r.json();
@@ -676,13 +701,19 @@ function saveForecastCache(data) {
   fs.writeFileSync(FORECAST_CACHE_FILE, JSON.stringify(data));
 }
 
+// The web app uses this for sunrise/sunset times.
+app.get('/api/location', async (req, res) => {
+  res.json(await getLocation());
+});
+
 app.get('/api/weather-forecast', (req, res) => {
   res.json(loadForecastCache() || { fetched: null, days: [] });
 });
 
 async function pollWeatherForecast() {
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&daily=weather_code&forecast_days=4&timezone=auto`;
+    const { lat, lon } = await getLocation();
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=weather_code&forecast_days=4&timezone=auto`;
     const r = await fetch(url);
     if (!r.ok) {
       saveForecastCache({ fetched: new Date().toISOString(), days: [], error: `Open-Meteo returned ${r.status}` });
@@ -2202,7 +2233,8 @@ async function checkGridLoss() {
   const eskomToken = store['eskom-token'];
   if (eskomToken) {
     try {
-      const resp = await fetch(`${ESKOM_BASE}/topics_nearby?lat=${LAT}&long=${LON}`, { headers: { token: eskomToken } });
+      const { lat, lon } = await getLocation();
+      const resp = await fetch(`${ESKOM_BASE}/topics_nearby?lat=${lat}&long=${lon}`, { headers: { token: eskomToken } });
       if (resp.ok) {
         const data = await resp.json();
         const topics = data.topics || [];

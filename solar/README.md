@@ -1,22 +1,21 @@
 # Solar
 
-An isolated test copy of Power Dashboard - same codebase, own slug, own
-`/data`. Installing, running, or removing this one can't touch your main
-Power Dashboard install's settings, automation rules, or history.
+A solar and battery dashboard for a Luxpower inverter (built around the SNA5000)
+with Hubble batteries. It started as a test copy of Power Dashboard and grew into
+the main build: live flow, decoded fault and warning codes, usage, clipping and
+battery history, an event log, per-appliance usage, automation rules with an EPS
+overload safety shutoff, a generator fuel cost tracker, forecasts, an asset
+register and payback.
 
-Exists specifically to try the new WebSocket-based inverter model
-detection feature on real hardware before it's trusted in the main build.
-Once confirmed working, the change can be ported back into Power Dashboard
-directly and this copy can be removed.
+It has its own slug and its own `/data`, so it runs alongside Power Dashboard
+without touching it. To bring your Power Dashboard settings and history across,
+export a backup from Power Dashboard (System → Backup & restore) and restore it here.
 
-Starts with empty data - nothing carries over automatically. If you want
-to test against your real settings and history, use Power Dashboard's own
-Backup & restore (System tab) to export a backup, then import it here once
-both are installed.
+The weather forecast and sunrise/sunset times use the home location set in
+Home Assistant (Settings → System → General).
 
-Direct API access (for the iOS app, etc.) uses host port 8301, not Power
-Dashboard's 8300 - kept distinct so the two can run side by side without
-a port conflict if you ever install both at once.
+Direct API access (for the Solar iOS app) uses host port 8301, not Power
+Dashboard's 8300, so the two can run side by side.
 
 ## Direct webpage login
 
