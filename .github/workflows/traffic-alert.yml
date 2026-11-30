@@ -1,0 +1,110 @@
+name: Traffic alert
+
+# Watches this repository's clone traffic once a day and opens an issue (which
+# GitHub emails you about) when the number of unique cloners on the most recent
+# complete day is well above normal. A "clone" is anyone running git clone or
+# git pull against the repo, so a spike is the clearest signal that someone has
+# pulled the code. Nothing is added to the apps themselves; this only reads the
+# traffic stats GitHub already keeps.
+#
+# ONE-TIME SETUP (required — see docs/traffic-monitoring.md):
+# GitHub's traffic API needs a token with push/admin read access, which the
+# built-in Actions token usually does NOT have. Create a token and add it as a
+# repository secret named TRAFFIC_TOKEN:
+#   - Fine-grained PAT (recommended): this repo only, permissions
+#     Administration: Read-only  and  Issues: Read and write
+#   - or a classic PAT with the "repo" scope
+# Settings -> Secrets and variables -> Actions -> New repository secret.
+# Until that secret exists the workflow opens a single issue telling you so.
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # daily, 05:17 UTC (07:17 SAST)
+  workflow_dispatch: {}
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  traffic:
+    runs-on: ubuntu-latest
+    env:
+      FLOOR: "3" # ignore days at or below this many unique cloners (your own clones / CI / Home Assistant update checks)
+      MULT: "3" # ... or alert when a day is this many times the recent median
+    steps:
+      - name: Check clone traffic and alert on a spike
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.TRAFFIC_TOKEN || github.token }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const LABEL = 'traffic-alert';
+
+            // Open an issue once per distinct title (skip if an open one already matches).
+            async function ensureIssue(title, body) {
+              const existing = await github.rest.issues.listForRepo({
+                owner, repo, state: 'open', labels: LABEL, per_page: 100,
+              });
+              if (existing.data.some((i) => i.title === title)) return;
+              await github.rest.issues.create({ owner, repo, title, body, labels: [LABEL] });
+            }
+
+            let clones;
+            try {
+              clones = (await github.rest.repos.getClones({ owner, repo, per: 'day' })).data;
+            } catch (e) {
+              if (e.status === 403) {
+                await ensureIssue(
+                  'Traffic alert needs a TRAFFIC_TOKEN secret',
+                  'The **Traffic alert** workflow could not read clone stats with the built-in token ' +
+                  '(GitHub returned 403). Add a repository secret named `TRAFFIC_TOKEN`:\n\n' +
+                  '- Fine-grained personal access token scoped to this repo, with **Administration: Read-only** ' +
+                  'and **Issues: Read and write**, or a classic token with the **repo** scope.\n' +
+                  '- Settings → Secrets and variables → Actions → New repository secret.\n\n' +
+                  'See `docs/traffic-monitoring.md`. Once added, the workflow runs itself daily; ' +
+                  'you can also trigger it from the Actions tab. Close this issue after setting the secret.',
+                );
+                core.warning('Traffic API returned 403 — add a TRAFFIC_TOKEN secret (issue opened).');
+                return;
+              }
+              throw e;
+            }
+
+            const days = clones.clones || [];
+            const today = new Date().toISOString().slice(0, 10);
+            // Only judge complete days (drop today, which is still accumulating in UTC).
+            const complete = days.filter((d) => d.timestamp.slice(0, 10) < today);
+            if (complete.length === 0) {
+              core.info('No complete days of clone data yet.');
+              return;
+            }
+
+            const latest = complete[complete.length - 1];
+            const prior = complete.slice(0, -1).map((d) => d.uniques).sort((a, b) => a - b);
+            const median = prior.length ? prior[Math.floor(prior.length / 2)] : 0;
+            const floor = Number(process.env.FLOOR || 3);
+            const mult = Number(process.env.MULT || 3);
+            const threshold = Math.max(floor, median * mult);
+
+            core.info(`Latest complete day ${latest.timestamp.slice(0, 10)}: ` +
+              `${latest.uniques} unique cloners, ${latest.count} clones ` +
+              `(median ${median}, threshold ${threshold}).`);
+
+            if (latest.uniques > threshold) {
+              const date = latest.timestamp.slice(0, 10);
+              await ensureIssue(
+                `Clone spike on ${date}: ${latest.uniques} unique cloners`,
+                `On **${date}** this repository was cloned by **${latest.uniques}** unique sources ` +
+                `(${latest.count} clones in total).\n\n` +
+                `That is above the alert threshold of **${threshold}** (recent median ${median}, ` +
+                `floor ${floor}, multiplier ${mult}×).\n\n` +
+                `A clone counts anyone running \`git clone\` or \`git pull\` — including your own machines, ` +
+                `Home Assistant pulling an update, and GitHub Actions checkouts — so some of this may be you. ` +
+                `Open **Insights → Traffic** on the repo for the clone/visitor breakdown, and the referrer and ` +
+                `popular-content lists, to see where it came from.\n\n` +
+                `Tune sensitivity with the \`FLOOR\` and \`MULT\` values in \`.github/workflows/traffic-alert.yml\`.`,
+              );
+              core.notice(`Clone spike on ${date}: ${latest.uniques} unique cloners.`);
+            }
