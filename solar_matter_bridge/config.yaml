@@ -1,5 +1,5 @@
 name: Solar Matter Bridge
-version: "1.0.1"
+version: "1.0.2"
 slug: solar_matter_bridge
 description: Show Solar's PV, battery and load readings in Apple Home via Matter
 url: https://github.com/JonPallatte/home-cloud-apps/tree/main/solar_matter_bridge

@@ -36,6 +36,10 @@ Publishes Solar's Home Assistant sensors to Apple Home (or Google Home, Alexa, o
 
 After changing options, restart the app. Removing or adding entities changes the accessories in Apple Home.
 
+## Troubleshooting
+
+**Opening the app shows a different app (for example Cudy Sentinel).** This app uses host networking, so its page is served on port 8471 of the Home Assistant machine. If another app already uses that port, Home Assistant opens that app's page instead. Version 1.0.0 (the first zip, installed as a *local* app) used port 8099, which clashes with Cudy Sentinel. Uninstall the local copy and install Solar Matter Bridge from this repository. From 1.0.2 the app stops with an error in its **Log** tab if its port is taken.
+
 ## Known limitations
 
 - Apple Home has no concept of solar *generation*. PV shown as an Electrical Sensor may be counted as consumption in the Energy view's whole-home total. If that's misleading, switch `power_display` to `light_sensor`, or remove the PV entities and keep only load power as an Electrical Sensor.

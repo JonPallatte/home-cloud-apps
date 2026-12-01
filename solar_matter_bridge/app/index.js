@@ -316,6 +316,18 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:4px 0 26px}
 <script>setTimeout(()=>location.reload(),${Math.max(10, cfg.pollSeconds) * 1000});</script>
 </body></html>`);
     });
+    server.on("error", err => {
+        if (err.code === "EADDRINUSE") {
+            log(
+                `ERROR: port ${cfg.webPort} is already used by another app on this machine. ` +
+                    "Because this app uses host networking, Home Assistant would open that other app's page instead of this one. " +
+                    "Stop the other app (or the old local copy of Solar Matter Bridge) and restart this one.",
+            );
+        } else {
+            log(`ERROR: web UI could not start on port ${cfg.webPort}:`, err.message);
+        }
+        process.exit(1);
+    });
     server.listen(cfg.webPort, () => log(`Web UI on port ${cfg.webPort}`));
 }
 
@@ -331,6 +343,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 
 async function main() {
     const cfg = loadOptions();
+    log(`Solar Matter Bridge v${APP_VERSION} starting (web UI port ${cfg.webPort}, Matter port ${cfg.port})`);
     if (!cfg.haToken) log("WARNING: no SUPERVISOR_TOKEN/HA_TOKEN set — Home Assistant reads will fail");
 
     Environment.default.vars.set("storage.path", cfg.storagePath);

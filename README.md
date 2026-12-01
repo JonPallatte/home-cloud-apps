@@ -15,7 +15,7 @@ Self-hosted replacements for iCloud features, network security for Cudy routers,
 | [HomeHost](homehost_panel) | 0.1.2 | Web hosting panel (a mini cPanel): an isolated WordPress server per client with domains, SSL, files, database, backups, staging, SFTP, email and a client portal. |
 | [Power Dashboard](power_dashboard) | 4.3.2 | Solar and battery dashboard for a Luxpower inverter with Hubble batteries: live flow, generation forecast, load automation, load-shedding alerts and payback tracking. |
 | [Solar](solar) | 1.20.1 | The most complete solar and battery dashboard: decoded Luxpower fault and warning codes, event log, usage, clipping and battery history, per-appliance usage, EPS overload shutoff, generator fuel tracking and an API for the Solar iOS app. ([version history](docs/solar-version-history.md)) |
-| [Solar Matter Bridge](solar_matter_bridge) | 1.0.1 | Shows solar PV power, battery charge and house load in Apple Home over Matter, with live tiles and a pairing QR code in the sidebar. |
+| [Solar Matter Bridge](solar_matter_bridge) | 1.0.2 | Shows solar PV power, battery charge and house load in Apple Home over Matter, with live tiles and a pairing QR code in the sidebar. |
 | [Fish Monitor](fish_monitor) | 1.0.1 | Discus aquarium water parameters (temperature, pH, ORP, TDS, EC, salt) with safe-range colouring and trends, plus a camera-based activity level. |
 | [Weather](weather_detailed) | 1.0.1 | Apple Weather-style forecast with hourly and 10-day views, air quality, a year of history, and `sensor.weather_app_*` entities for automations. |
 

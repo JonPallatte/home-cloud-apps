@@ -1,6 +1,6 @@
 {
   "name": "solar-matter-bridge",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "Expose Solar's Home Assistant sensors to Apple Home over Matter",
